@@ -1,7 +1,7 @@
-import { app } from 'electron';
 import { existsSync } from 'node:fs';
 import * as dl from '@droidlens/core';
 import { debug, dev, resourcePath, send, type Handle } from '../context';
+import { host } from '../host';
 
 /** 고프레임 미러링 (scrcpy) */
 let mirror: { serial: string; m: dl.Mirror } | null = null;
@@ -11,7 +11,7 @@ let mirror: { serial: string; m: dl.Mirror } | null = null;
  */
 let mirrorWant: number | null = null;
 const scrcpyServer = () =>
-  app.isPackaged ? resourcePath('scrcpy', 'scrcpy-server') : resourcePath('vendor', 'scrcpy', 'scrcpy-server');
+  host().isPackaged() ? resourcePath('scrcpy', 'scrcpy-server') : resourcePath('vendor', 'scrcpy', 'scrcpy-server');
 
 export function register(handle: Handle): void {
   handle('mirrorStart', async (s: string, maxSize: number | undefined, id: number) => {

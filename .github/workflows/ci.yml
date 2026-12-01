@@ -53,6 +53,7 @@ jobs:
           persist-credentials: false
       - run: bash scripts/harness/check-rules.sh
       - run: bash scripts/harness/check-layers.sh
+      - run: bash scripts/harness/check-host.sh
       - run: bash scripts/harness/check-tokens.sh
       - run: bash scripts/harness/check-map.sh
       # 기기 확인 스크립트는 CI 에서 돌리지 못해 문법만 본다(scripts/verify, #91)

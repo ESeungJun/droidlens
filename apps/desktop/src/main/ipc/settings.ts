@@ -1,4 +1,3 @@
-import { clipboard, nativeTheme, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, stat } from 'node:fs/promises';
@@ -7,7 +6,8 @@ import { basename, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import * as dl from '@droidlens/core';
 import { claudeAuthStatus, claudeConfigDir, claudeProcessEnv, resolveClaude } from '../claude';
-import { adb, agentsSrc, dev, getWindow, mcpScript, readConfig, resetAdb, send, updateConfig, windowBackground, type Handle } from '../context';
+import { adb, agentsSrc, dev, mcpScript, readConfig, resetAdb, send, updateConfig, type Handle } from '../context';
+import { host, isThemeSource } from '../host';
 import { checkForUpdate, currentVersion, installUpdate, type UpdateInfo } from '../updater';
 
 /** 설정 탭: 앱 버전·업데이트·adb 경로·테마·Claude Code 연동(MCP·에이전트 설치)·온디바이스 에이전트·클립보드·외부 링크 */
@@ -48,9 +48,6 @@ async function droidlensRegistered(dir?: string): Promise<boolean> {
   }
 }
 
-/** 테마. themeSource 가 렌더러의 prefers-color-scheme 이 되어 화면 색과 OS 화면(파일 대화상자·창 배경)이 함께 바뀐다 */
-export const isThemeSource = (v: unknown): v is typeof nativeTheme.themeSource => v === 'system' || v === 'light' || v === 'dark';
-
 export function register(handle: Handle): void {
   handle('appVersion', async () => currentVersion());
   handle('platform', async () => ({ platform: process.platform, arch: process.arch }));
@@ -71,9 +68,8 @@ export function register(handle: Handle): void {
   });
   handle('setTheme', async (t: unknown) => {
     if (!isThemeSource(t)) throw new Error('잘못된 테마');
-    if (nativeTheme.themeSource === t) return;
-    nativeTheme.themeSource = t;
-    getWindow()?.setBackgroundColor(windowBackground());
+    if (host().theme() === t) return;
+    host().setTheme(t);
     await updateConfig({ theme: t });
   });
   handle('integration', async () => {
@@ -128,9 +124,9 @@ export function register(handle: Handle): void {
     for (const f of files) await copyFile(join(agentsSrc(), f), join(dst, f));
     return files;
   });
-  handle('copy', async (t: string) => clipboard.writeText(t));
+  handle('copy', async (t: string) => host().copyText(t));
   handle('openExternal', async (url: string) => {
-    if (/^https:\/\//.test(url)) await shell.openExternal(url);
+    if (/^https:\/\//.test(url)) await host().openExternal(url);
   });
 
   // 온디바이스 에이전트
