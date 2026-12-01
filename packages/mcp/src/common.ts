@@ -257,14 +257,19 @@ export async function externalGate(dev: dl.DeviceAdb, tree?: dl.ViewNode): Promi
   return { tree: t, pkg: a.pkg, access: { allowed: a.allowed, payment: a.payment, reason: a.reason } };
 }
 
+/** 화면을 읽기만 하는 도구가 결제 창에서 막혔을 때 붙이는 말 */
+export const READ_BLOCKED = '화면을 읽지 않았어요';
+/** 셀렉터로 누르려다 결제 창에서 막혔을 때 붙이는 말 (#171: 읽기 문구가 나와 무엇이 막혔는지 헷갈렸다) */
+export const TAP_BLOCKED = '누르지 않았어요. 이 단계를 막힘(blocked)으로 남기세요';
+
 /**
  * 화면을 읽는 도구가 외부 결제 창을 만났을 때: 허용되지 않으면 던지고, 허용되면 글자를 데이터 묶음(정리·길이 제한)으로 돌려준다.
- * 결제 창이 아니면 undefined (평소처럼 읽는다)
+ * 결제 창이 아니면 undefined (평소처럼 읽는다). blocked 는 막혔을 때 이유 뒤에 붙이는 말(도구가 무엇을 안 했는지)
  */
-export async function externalRead(dev: dl.DeviceAdb, tree: dl.ViewNode): Promise<string | undefined> {
+export async function externalRead(dev: dl.DeviceAdb, tree: dl.ViewNode, blocked = READ_BLOCKED): Promise<string | undefined> {
   const g = await externalGate(dev, tree);
   if (!g.access.payment) return undefined;
-  if (!g.access.allowed) throw new Error(`${g.access.reason}. 화면을 읽지 않았어요`);
+  if (!g.access.allowed) throw new Error(`${g.access.reason}. ${blocked}`);
   const labels = dl
     .flatten(tree)
     .filter((n) => (n.text || n.contentDesc) && n.bounds[2] > n.bounds[0])
