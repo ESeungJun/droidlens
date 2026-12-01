@@ -1,0 +1,3 @@
+# 커밋 검사(commit-convention.yml)에서 빼는 커밋. 이미 develop·master 에 들어가 이력을 다시 쓰지 않을 것만 적는다
+# 형식: <전체 SHA>  # 날짜 이유
+96ada3c9f3c3d477b8b261fb094fecf06c54f40d  # 2026-12-01 #179 머지 제목을 "Merge pull request #179: …" 로 지정(#181 에서 훅으로 막음)
