@@ -77,6 +77,23 @@ export function paymentReturn(seen: string[], app: string): { visited: string[];
   return { visited, returned: seen.slice(first).some((p) => p === app) };
 }
 
+/** 앞 창 기록의 최대 길이 (#180). 넘으면 오래된 것부터 버린다 */
+export const FRONT_HISTORY_MAX = 200;
+
+/** 앞 창 기록에 한 번 본 패키지들을 더한다. 바로 앞과 같으면 더하지 않는다 */
+export function pushFront(history: string[][], pkgs: string[]): void {
+  if (!pkgs.length) return;
+  const last = history.at(-1);
+  if (last && last.length === pkgs.length && last.every((p, i) => p === pkgs[i])) return;
+  history.push([...pkgs]);
+  if (history.length > FRONT_HISTORY_MAX) history.splice(0, history.length - FRONT_HISTORY_MAX);
+}
+
+/** 한 번 본 앞 창들 중 대표 하나: 앱 밖 창이 있으면 그것(결제 팝업이 앱 위에 떴을 때 복귀로 세지 않게), 없으면 앱 */
+export function frontOf(pkgs: string[], app: string): string | undefined {
+  return pkgs.find((p) => p !== app) ?? pkgs[0];
+}
+
 /** 화면 트리에서 앞 창(첫 창)의 패키지 */
 export function rootPackage(root: ViewNode | undefined): string | undefined {
   return root?.children[0]?.packageName || root?.packageName || undefined;
@@ -119,12 +136,18 @@ export async function paymentScreen(
   const focus = (await currentScreen(dev).catch(() => undefined))?.packageName || undefined;
   if (!root) {
     // 덤프 생략은 막힘에만: 포커스·extra 중 허용 안 된 결제 창이 있으면 트리를 더 봐도 막힘이다
-    const early = judgePackages(ctx, uniq([focus, ...extra]));
-    if (early.payment && !early.allowed && early.pkg) return early;
+    const seen = uniq([focus, ...extra]);
+    const early = judgePackages(ctx, seen);
+    if (early.payment && !early.allowed && early.pkg) {
+      dev.onFront?.(seen);
+      return early;
+    }
   }
   // 포커스를 받지 않는 결제 팝업(#127 꼴)이 대상 앱 위에 떠 있을 수 있어 트리 맨 위도 본다
   const tree = root ?? (await dumpHierarchy(dev).catch(() => undefined))?.root;
-  return { ...judgePackages(ctx, uniq([focus, rootPackage(tree), ...extra])), root: tree };
+  const pkgs = uniq([focus, rootPackage(tree), ...extra]);
+  dev.onFront?.(pkgs);
+  return { ...judgePackages(ctx, pkgs), root: tree };
 }
 
 /** 스냅샷(포커스 창·트리 루트)이 결제 창인지. 화면 지도는 결제 창을 담지 않는다 */

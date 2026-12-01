@@ -170,6 +170,12 @@ export class DeviceAdb {
   /** 이 기기에서 결제 창으로 볼 패키지 (알려진 결제 앱 + 지금 계획의 결제 앱). 화면 지도가 결제 창을 담지 않는 데 쓴다 (#155) */
   paymentPackages?: () => Promise<string[]>;
 
+  /**
+   * 결제 창 판정(paymentScreen)이 앞 창을 볼 때마다 부른다 (#180). 한 번에 본 패키지들(포커스·트리 루트·보이는 결제 창)을 넘긴다.
+   * 시나리오·스크립트 실행이 이것으로 앞 창 기록을 모아 결제 뒤 앱 복귀(assert paymentReturn)를 판정한다
+   */
+  onFront?: (pkgs: string[]) => void;
+
   raw(args: string[], opts?: RunOptions): Promise<Buffer> {
     return this.adb.raw(['-s', this.serial, ...args], opts);
   }

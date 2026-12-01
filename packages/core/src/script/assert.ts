@@ -6,6 +6,7 @@ import { redactValue } from '../redact.js';
 import { sdkFor } from '../sdk.js';
 import { StepFailure } from './common.js';
 import { selText } from './describe.js';
+import { frontOf, KNOWN_PAYMENT_PACKAGES, paymentReturn, rootPackage, visibleWindowPackages } from '../qa/payment.js';
 import type { Assertion } from './schema.js';
 
 /**
@@ -19,6 +20,8 @@ interface CheckEnv {
   a: Assertion;
   /** 실행 시작 시각 (기기 시계). 네트워크·이벤트·크래시는 이 뒤의 것만 본다 */
   since: number;
+  /** 결제 창 판정이 본 앞 창 기록 (한 번에 본 패키지들씩, 오래된 것부터). paymentReturn 이 쓴다 */
+  fronts: string[][];
   /** check 가 근거를 돌려줄 때까지 시간 한도 동안 0.4초마다 되풀이한다. 넘으면 failMsg 로 StepFailure */
   retry(check: () => Promise<string | undefined>, failMsg: () => Promise<string> | string): Promise<string>;
 }
@@ -192,8 +195,30 @@ const noCrash: Check = {
   },
 };
 
+const paymentBack: Check = {
+  applies: (a) => !!a.paymentReturn,
+  run: ({ dev, app, fronts, retry }) => {
+    let actual = '';
+    return retry(
+      async () => {
+        const now = (await currentScreen(dev)).packageName;
+        const pays = (await dev.paymentPackages?.().catch(() => undefined)) ?? KNOWN_PAYMENT_PACKAGES;
+        // 포커스만 보면 앱 위에 남은 포커스 없는 결제 팝업을 놓친다: 트리 맨 위와 보이는 창 목록도 본다
+        const top = rootPackage((await dumpHierarchy(dev).catch(() => undefined))?.root);
+        const showing = [top, ...((await visibleWindowPackages(dev)) ?? [])].filter((p): p is string => !!p && pays.includes(p));
+        const seq = [...fronts.map((p) => frontOf(p, app)), now].filter((p): p is string => !!p);
+        const visited = paymentReturn(seq, app).visited.filter((p) => pays.includes(p));
+        actual = `다녀온 결제 창 ${visited.join(', ') || '없음'}, 앞 화면 ${now || '알 수 없음'}${showing.length ? `, 보이는 결제 창 ${[...new Set(showing)].join(', ')}` : ''}`;
+        if (showing.length) return undefined;
+        return visited.length && now === app ? `결제 창(${visited.join(', ')})에 다녀와 앱으로 돌아옴` : undefined;
+      },
+      () => `기대: 결제 창에 다녀와 ${app} 로 돌아옴 / 실제: ${actual}`,
+    );
+  },
+};
+
 /** 검사 순서. 근거도 이 순서로 이어 붙는다 */
-const CHECKS: Check[] = [visible, notVisible, text, screen, network, pref, db, event, perf, noCrash];
+const CHECKS: Check[] = [visible, notVisible, text, screen, network, pref, db, event, perf, noCrash, paymentBack];
 
 async function retryUntil(timeoutMs: number, check: () => Promise<string | undefined>, failMsg: () => Promise<string> | string): Promise<string> {
   const deadline = Date.now() + timeoutMs;
@@ -206,9 +231,9 @@ async function retryUntil(timeoutMs: number, check: () => Promise<string | undef
 }
 
 /** 단일 assertion 평가. 통과하면 근거 문자열, 실패하면 StepFailure. ctx.since 는 기기 시계 기준 (deviceTime) */
-export async function evaluateAssertion(dev: DeviceAdb, app: string, a: Assertion, ctx: { since: number }): Promise<string> {
+export async function evaluateAssertion(dev: DeviceAdb, app: string, a: Assertion, ctx: { since: number; fronts?: string[][] }): Promise<string> {
   const timeout = a.timeout ?? 3000;
-  const env: CheckEnv = { dev, app, a, since: ctx.since, retry: (check, failMsg) => retryUntil(timeout, check, failMsg) };
+  const env: CheckEnv = { dev, app, a, since: ctx.since, fronts: ctx.fronts ?? [], retry: (check, failMsg) => retryUntil(timeout, check, failMsg) };
   const evidence: string[] = [];
   for (const c of CHECKS) if (c.applies(a)) evidence.push(...[await c.run(env)].flat());
   return evidence.join(' · ');
