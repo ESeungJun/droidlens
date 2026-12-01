@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type QaCase, type QaPlanSummary, type QaPlanDeleteInfo, type QaPlanView, type QaRunView, type QaSourceAdded } from '../api';
+import { api, type QaCase, type QaPlanSummary, type QaPlanDeleteInfo, type QaPlanView, type QaRunView, type QaSourceAdded, type QaTcPreview } from '../api';
 import { AuthHelp } from '../AuthHelp';
 import { useApp } from '../App';
 import { useI18n, useT } from '../i18n';
@@ -322,7 +322,7 @@ export function QaTab() {
           <div className="qa-body">
             {step === 'docs' && <DocsStep key={plan.id} view={view!} reload={reload} onNext={() => setStep('review')} />}
             {step === 'review' && <ReviewStep key={plan.id} view={view!} setView={setView} onNext={() => setStep('run')} />}
-            {step === 'run' && <RunStep key={plan.id} view={view!} />}
+            {step === 'run' && <RunStep key={plan.id} view={view!} setView={setView} />}
           </div>
         </section>
       )}
@@ -448,6 +448,7 @@ function DocsStep({ view, reload, onNext }: { view: QaPlanView; reload: () => Pr
             </tbody>
           </table>
         )}
+        <TcImportUndo planId={plan.id} updatedAt={plan.updatedAt} busy={mine} reload={reload} />
         <div className="qa-add">
           <span className="qa-add-k">{t('파일')}</span>
           <button
@@ -572,6 +573,54 @@ const TC_PICK_FIELDS = [
 ] as const;
 
 /** 머리글을 못 알아본 표에서 사람이 열을 골라 TC 로 가져온다 (#129) */
+/** 마지막 TC 표 가져오기 되돌리기 (#154). 보관본이 없으면 숨는다 */
+function TcImportUndo({ planId, updatedAt, busy, reload }: { planId: string; updatedAt: number; busy: boolean; reload: () => Promise<void> }) {
+  const { run, toast } = useApp();
+  const t = useT();
+  const [backup, setBackup] = useState<{ at: number; cases: number } | undefined>();
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api
+      .qaTcImportBackup(planId)
+      .then((b) => alive && setBackup(b ?? undefined))
+      .catch(() => alive && setBackup(undefined));
+    return () => {
+      alive = false;
+    };
+  }, [planId, updatedAt]);
+  useEffect(() => setAsking(false), [planId]);
+  if (!backup) return null;
+  return (
+    <div className="qa-row" style={{ margin: '8px 0', flexWrap: 'wrap' }}>
+      {asking ? (
+        <>
+          <span>{t('{time} 가져오기 전으로 되돌려요 (TC {n}개). 가져온 뒤 고친 것도 함께 사라져요.', { time: shortTime(backup.at), n: backup.cases })}</span>
+          <button
+            className="btn sm primary"
+            disabled={busy}
+            onClick={async () => {
+              setAsking(false);
+              if ((await run(api.qaTcUndo(planId))) === undefined) return;
+              toast(t('TC 표 가져오기를 되돌렸어요'));
+              await reload();
+            }}
+          >
+            {t('되돌리기')}
+          </button>
+          <button className="btn sm" onClick={() => setAsking(false)}>
+            {t('취소')}
+          </button>
+        </>
+      ) : (
+        <button className="btn sm" disabled={busy} onClick={() => setAsking(true)} title={t('마지막 TC 표 가져오기 직전 계획으로 돌아가요')}>
+          {t('가져오기 되돌리기…')}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function TcColumnPicker({
   planId,
   source,
@@ -590,17 +639,33 @@ function TcColumnPicker({
   const [at, setAt] = useState(0);
   const table = tables[at];
   const [map, setMap] = useState<Record<string, number | undefined>>(() => ({ ...tables[0]?.guess }));
+  // 가져오기 전 미리보기 (#153). 열을 바꾸면 다시 본다
+  const [preview, setPreview] = useState<QaTcPreview | null>(null);
   const ready = map.title !== undefined || map.steps !== undefined;
+  const clean = () => Object.fromEntries(Object.entries(map).filter(([, v]) => v !== undefined)) as Record<string, number>;
+  const pick = () => ({ sheet: table.sheet, headerRow: table.headerRow, map: clean() });
+  const look = async () => {
+    const p = await run(api.qaTcPreview(planId, source, pick()));
+    if (p) setPreview(p);
+  };
+  const change = (next: Record<string, number | undefined>) => (setMap(next), setPreview(null));
+  // 머리글을 알아본 표는 열을 채워 두었으니 바로 미리 보여 준다
+  useEffect(() => {
+    if (table?.recognized) void look();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at]);
   return (
     <div className="card">
-      <h5>{t('TC 표 열 고르기')}</h5>
+      <h5>{t(table?.recognized ? 'TC 표 가져오기 미리보기' : 'TC 표 열 고르기')}</h5>
       <p className="faint" style={{ marginTop: 0 }}>
-        {t('{name} 의 머리글을 알아보지 못했어요. TC 표라면 칸마다 맞는 열을 골라 주세요. 고른 열의 글은 바꾸지 않고 그대로 가져옵니다.', { name: title })}
+        {table?.recognized
+          ? t('{name} 에서 TC 표를 알아봤어요. 열과 미리보기를 확인하고 가져와 주세요. 고른 열의 글은 바꾸지 않고 그대로 가져옵니다.', { name: title })
+          : t('{name} 의 머리글을 알아보지 못했어요. TC 표라면 칸마다 맞는 열을 골라 주세요. 고른 열의 글은 바꾸지 않고 그대로 가져옵니다.', { name: title })}
       </p>
       {tables.length > 1 && (
         <label className="chk" style={{ marginBottom: 8 }}>
           {t('시트')}
-          <select className="input" value={at} onChange={(e) => (setAt(Number(e.target.value)), setMap({ ...tables[Number(e.target.value)]?.guess }))}>
+          <select className="input" value={at} onChange={(e) => (setAt(Number(e.target.value)), change({ ...tables[Number(e.target.value)]?.guess }))}>
             {tables.map((x, i) => (
               <option key={i} value={i}>
                 {x.sheet || t('(CSV)')}
@@ -616,7 +681,7 @@ function TcColumnPicker({
             <select
               className="input"
               value={map[f] ?? ''}
-              onChange={(e) => setMap((m) => ({ ...m, [f]: e.target.value === '' ? undefined : Number(e.target.value) }))}
+              onChange={(e) => change({ ...map, [f]: e.target.value === '' ? undefined : Number(e.target.value) })}
             >
               <option value="">{t('(없음)')}</option>
               {table.headers.map((h, i) => (
@@ -628,26 +693,87 @@ function TcColumnPicker({
           </label>
         ))}
       </div>
+      {preview && <TcPreviewTable p={preview} />}
       <div className="qa-row" style={{ marginTop: 10 }}>
-        <button
-          className="btn primary"
-          disabled={!ready}
-          onClick={async () => {
-            const clean = Object.fromEntries(Object.entries(map).filter(([, v]) => v !== undefined)) as Record<string, number>;
-            const r = await run(api.qaTcImport(planId, source, { sheet: table.sheet, headerRow: table.headerRow, map: clean }));
-            if (!r) return;
-            toast(t('TC {n}개를 원문 그대로 가져왔어요', { n: r.cases }));
-            for (const w of r.warnings) toast(`⚠ ${w}`, true);
-            await onDone();
-          }}
-        >
-          {t('이 열로 TC 가져오기')}
-        </button>
+        {preview ? (
+          <button
+            className="btn primary"
+            disabled={!ready || preview.added + preview.changed === 0}
+            onClick={async () => {
+              const r = await run(api.qaTcImport(planId, source, pick()));
+              if (!r) return;
+              toast(t('TC 를 가져왔어요: 새 TC {a}개, 바뀐 TC {c}개 (그대로 {s}개는 다시 넣지 않았어요)', { a: r.added, c: r.changed, s: r.same }));
+              for (const w of r.warnings) toast(`⚠ ${w}`, true);
+              await onDone();
+            }}
+          >
+            {t('이대로 가져오기')}
+          </button>
+        ) : (
+          <button className="btn primary" disabled={!ready} onClick={look}>
+            {t('미리보기')}
+          </button>
+        )}
         <button className="btn" onClick={() => onDone()}>
-          {t('TC 표가 아니에요')}
+          {t('가져오지 않기')}
         </button>
         {!ready && <span className="faint">{t('제목이나 단계 열은 꼭 골라 주세요')}</span>}
+        {preview && preview.added + preview.changed === 0 && <span className="faint">{t('새로 넣거나 바꿀 TC 가 없어요')}</span>}
       </div>
+    </div>
+  );
+}
+
+const PREVIEW_STATUS = { new: ['새 TC', 'pass'], changed: ['바뀜', 'warn'], same: ['그대로', 'mute'] } as const;
+
+/** 가져오기 미리보기 (#153): 개수와 처음 몇 줄 */
+function TcPreviewTable({ p }: { p: QaTcPreview }) {
+  const t = useT();
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div className="qa-tally" style={{ marginBottom: 8 }}>
+        <span className="rv-chip pass">
+          {t('새 TC')} <b>{p.added}</b>
+        </span>
+        <span className="rv-chip warn">
+          {t('바뀌는 TC')} <b>{p.changed}</b>
+        </span>
+        <span className="rv-chip mute">
+          {t('그대로')} <b>{p.same}</b>
+        </span>
+        {p.total > p.rows.length && <span className="faint">{t('모두 {n}줄 중 처음 {k}줄', { n: p.total, k: p.rows.length })}</span>}
+      </div>
+      <table className="qa-table">
+        <thead>
+          <tr>
+            <th style={{ width: 80 }}>{t('결과')}</th>
+            <th>{t('제목')}</th>
+            <th style={{ width: 70 }}>{t('우선순위')}</th>
+            <th style={{ width: 60 }}>{t('단계')}</th>
+            <th>{t('기대 결과')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {p.rows.map((r, i) => (
+            <tr key={i}>
+              <td>
+                <span className={`rv-chip ${PREVIEW_STATUS[r.status][1]}`}>{t(PREVIEW_STATUS[r.status][0])}</span>
+                {r.target && <div className="faint mono">{r.target}</div>}
+              </td>
+              <td className="qa-wrap">{r.title}</td>
+              <td>{r.priority}</td>
+              <td>{r.steps}</td>
+              <td className="qa-wrap faint">{r.expected}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {p.changed > 0 && <div className="faint" style={{ marginTop: 6 }}>{t('바뀌는 TC 는 그 자리에서 표의 내용으로 고쳐요. 고른 것은 그대로 두고, 내용이 바뀐 확인 필수 TC 는 허용을 다시 받아요.')}</div>}
+      {p.warnings.map((w, i) => (
+        <div key={i} className="faint">
+          ⚠ {w}
+        </div>
+      ))}
     </div>
   );
 }
@@ -1219,7 +1345,7 @@ function CaseEditor({
 
 // ---------- 3. 실행·결과 ----------
 
-function RunStep({ view }: { view: QaPlanView }) {
+function RunStep({ view, setView }: { view: QaPlanView; setView: (v: QaPlanView) => void }) {
   const { run, serial, devices, toast } = useApp();
   const t = useT();
   const qa = useQaState();
@@ -1405,6 +1531,8 @@ function RunStep({ view }: { view: QaPlanView }) {
         )}
       </div>
 
+      <PaymentTestCard view={view} setView={setView} locked={busy} />
+
       <div className="card">
         <div className="qa-row">
           <h5 style={{ margin: 0 }}>{t('결과')}</h5>
@@ -1458,6 +1586,88 @@ function RunStep({ view }: { view: QaPlanView }) {
           />
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * 결제 시험 스위치 (#155). 계획 단위로 두고 기본은 꺼짐. 켜면 Play 결제와 적어 둔 결제 앱 창을,
+ * 사람이 허용한 확인 필수 TC 에서만 다룬다. 켜기 전에 실결제 주의 안내를 보여 주고 확인받는다.
+ * 결제 앱 목록은 꺼진 채로도 저장한다 (#170): 목록의 앱은 꺼져 있을 때 결제 창으로 막히므로, 넓히는 쪽이 아니라 확인 없이 둔다
+ */
+function PaymentTestCard({ view, setView, locked }: { view: QaPlanView; setView: (v: QaPlanView) => void; locked: boolean }) {
+  const { run, toast } = useApp();
+  const t = useT();
+  const { plan } = view;
+  const cur = plan.paymentTest ?? { enabled: false, packages: [] };
+  const [pkgs, setPkgs] = useState(cur.packages.join('\n'));
+  const [asking, setAsking] = useState(false);
+  const armed = plan.cases.filter((c) => c.danger && c.allowDanger);
+  const list = pkgs.split(/[\s,]+/).map((p) => p.trim()).filter(Boolean);
+  const changed = list.join('\n') !== cur.packages.join('\n');
+  const save = async (enabled: boolean, confirmed: boolean) => {
+    if ((await run(api.qaPaymentTest(plan.id, { enabled, packages: list, confirmed }))) === undefined) return;
+    setAsking(false);
+    setView(await api.qaPlanGet(plan.id));
+    // 꺼진 채 목록만 저장했으면 그렇게 알린다
+    toast(enabled ? t('결제 시험을 켰어요') : cur.enabled ? t('결제 시험을 껐어요') : t('결제 앱 목록을 저장했어요'));
+  };
+  return (
+    <div className="card">
+      <h5>{t('결제 시험')}</h5>
+      <div className="qa-row">
+        <span className={`rv-chip ${cur.enabled ? 'fail' : 'mute'}`}>{cur.enabled ? t('켜짐') : t('꺼짐')}</span>
+        <span className="faint">
+          {cur.enabled
+            ? t('허용한 확인 필수 TC {n}개가 Play 결제와 아래 결제 앱 창을 다뤄요.', { n: armed.length })
+            : t('꺼져 있으면 Play 결제와 아래 결제 앱 창이 뜨는 순간 누르지 않고 막힘으로 남겨요.')}
+        </span>
+      </div>
+      <label className="qa-field" style={{ marginTop: 8 }}>
+        <span>{t('결제 앱 (패키지 이름, 한 줄에 하나)')}</span>
+        <textarea className="input" rows={2} value={pkgs} disabled={locked || asking} placeholder="com.example.pay" onChange={(e) => setPkgs(e.target.value)} />
+      </label>
+      {asking ? (
+        <div className="qa-ask">
+          <b>{t('실제 결제가 일어날 수 있어요. 켜기 전에 확인해 주세요.')}</b>
+          <ul>
+            <li>{t('기기에는 시험 계정과 시험 카드(Play 라이선스 테스터 등)만 둬요.')}</li>
+            <li>{t('DroidLens 는 계정·카드 정보를 입력하지 않아요. 로그인·카드 등록은 미리 해 두세요.')}</li>
+            <li>{t('결제 창 글자는 정리해서 데이터로만 에이전트에 넘겨요.')}</li>
+            <li>{t('켜도 사람이 허용한 확인 필수 TC 에서만 결제 창을 다뤄요.')}</li>
+          </ul>
+          <div className="qa-row">
+            <button className="btn sm danger" disabled={locked} onClick={() => save(true, true)}>
+              {cur.enabled ? t('확인했어요, 저장') : t('확인했어요, 켜기')}
+            </button>
+            <button className="btn sm" onClick={() => setAsking(false)}>
+              {t('취소')}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="qa-row" style={{ marginTop: 8 }}>
+          {cur.enabled ? (
+            <>
+              <button className="btn sm" disabled={locked} onClick={() => save(false, false)}>
+                {t('끄기')}
+              </button>
+              <button className="btn sm" disabled={locked || !changed} onClick={() => setAsking(true)}>
+                {t('결제 앱 목록 저장…')}
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn sm" disabled={locked || !changed} onClick={() => save(false, false)}>
+                {t('결제 앱 목록 저장')}
+              </button>
+              <button className="btn sm" disabled={locked} onClick={() => setAsking(true)}>
+                {t('결제 시험 켜기…')}
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

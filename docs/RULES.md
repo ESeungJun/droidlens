@@ -25,6 +25,7 @@
 | 8 | 확인 필수 버튼은 사람이 켠 허용 없이 누르지 않는다 | 설계서 S6 | `packages/mcp/src/common.ts` | `packages/mcp/test/qa.test.mjs` | `dangerAllowed`. `tools.test.mjs`·`qa-run.test.mjs` 도 같은 경로를 본다 |
 | 9 | 공유되는 리포트·결과표의 조작 값은 가린다 | 설계서 S7 | `packages/core/src/redact.ts` | `packages/core/test/redact.test.mjs` | |
 | 10 | QA 문서 글은 `<source>` 로 감싼 데이터로만 넘긴다 | 설계서 S8 | `packages/mcp/src/tools/qa.ts` | `packages/mcp/test/qa.test.mjs` | `qa_source_read` |
+| 11 | 기기가 둘 이상 연결돼 있으면 모든 기기에 걸리는 adb 명령(`forward --remove-all`·`reverse --remove-all`·`kill-server`)을 쓰지 않는다 | 실수 기록 2026-11-27 | `.claude/hooks/adb-guard.mjs` | `scripts/harness/tests/adb-guard.test.sh` | 저장소 `.claude/settings.json` 의 PreToolUse(Bash) 훅. 이 저장소의 Claude Code 작업(서브에이전트 포함)에 걸린다. 포워드는 `adb -s <기기> forward --remove tcp:<포트>` 로 하나씩 |
 
 ## 실수 기록
 
@@ -32,3 +33,4 @@
 
 | 날짜 | 실수 | 어디서 발견 | 횟수 | 표 번호 |
 |---|---|---|---|---|
+| 2026-11-27 | Flip3 포워드만 지우려고 `adb -s <기기> forward --remove-all` 을 실행해 다른 기기의 `droidlens_agent` 포워드까지 지움(`-s` 가 듣지 않는 명령) | #155 실기기 확인 정리 단계 | 1 | 11 |

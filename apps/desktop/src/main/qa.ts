@@ -16,8 +16,11 @@ export const QA_TURNS_PER_CONVERSATION = 10;
 /** TC 뽑기에 주는 시간. 문서가 길고 Figma 프레임이 많으면 오래 걸린다 */
 export const QA_EXTRACT_TIMEOUT_MS = 30 * 60_000;
 
-/** TC 뽑기에 주는 DroidLens 도구. graph_get 은 저장된 화면 지도 파일만 읽는다(기기 조작 없음, #128) */
-const DROIDLENS_PLANNER_TOOLS = ['qa_plan_get', 'qa_source_read', 'qa_plan_save', 'qa_case_update', 'design_guide_save', 'graph_get'].map(
+/**
+ * TC 뽑기에 주는 DroidLens 도구. graph_get 은 저장된 화면 지도 파일만 읽는다(기기 조작 없음, #128).
+ * figma_outline 은 Claude Code 가 파일로 저장한 큰 Figma get_metadata 응답에서 프레임 목록만 읽는다(그 자리·이름의 파일만, #156)
+ */
+const DROIDLENS_PLANNER_TOOLS = ['qa_plan_get', 'qa_source_read', 'qa_plan_save', 'qa_case_update', 'design_guide_save', 'graph_get', 'figma_outline'].map(
   (n) => `mcp__droidlens__${n}`,
 );
 
@@ -262,6 +265,9 @@ export function extractQaPlan(planId: string, note: string | undefined, ctx: Cla
       links
         ? 'Confluence·Figma 링크는 사용자의 커넥터 읽기 도구로 읽는다. 커넥터가 없거나 거부되면 그 문서를 PDF 로 내보내 넣어 달라고 보고한다.'
         : '',
+      plan.sources.some((s) => s.kind === 'figma')
+        ? 'Figma get_metadata 응답이 너무 커서 파일로 저장됐다는 결과가 오면(페이지·큰 섹션 링크) 그 파일 경로를 figma_outline 에 넘겨 화면 프레임 목록을 받는다. Read 는 쓸 수 없다.'
+        : '',
       '보고는 한국어로.',
     ]
       .filter(Boolean)
@@ -352,6 +358,7 @@ export function runQaPlan(planId: string, opts: QaRunOptions, dev: dl.DeviceAdb,
       stream: true,
       context: [
         '이 실행은 DroidLens 데스크톱 앱 QA 탭의 회차 실행이다. 사용자는 실행 중에 대답할 수 없다: 로그인 정보가 없거나 막히면 blocked 로 끝내고 이유를 적는다.',
+        'blocked 로 끝낼 때는 scenario_finish 의 blockedBy 로 이유를 나눈다. app: 크래시·멈춤·다른 앱이 앞에 있음·사전 조건을 못 맞춤 (다음 TC 는 앱을 다시 띄운다). judgment: 앱은 정상인데 판정할 정보가 없거나 기대 결과가 모호함 (다음 TC 는 앱을 그대로 두고 이어 간다). 확인 필수 동작 직전에서 멈췄거나 입력·저장 도중에 멈췄으면 app.',
         '이 대화에서 TC 를 하나씩 차례로 받는다. 앞 TC 에서 알아낸 화면 위치·이동 경로는 다시 써도 되지만, 판정은 그 TC 에서 새로 본 화면으로만 한다.',
         `연결된 기기 serial: ${opts.serial}`,
         plan.app ? `대상 앱: ${plan.app}` : '',
@@ -387,7 +394,8 @@ export function runQaPlan(planId: string, opts: QaRunOptions, dev: dl.DeviceAdb,
         // 새 대화의 첫 TC 는 늘 새로 띄운다 (앞 대화가 시간 제한으로 끊겼으면 앱 상태를 모른다)
         const restart = !agentRun.alive || dl.needsRestart(prev, { preconditions: c.preconditions, changesData: false });
         // 재시작은 에이전트에게 맡기지 않고 앱이 한다. 따르지 않아도 앞 TC 상태가 섞이지 않게 (스크립트 keepProcess 와 같은 규칙)
-        if (restart && plan.app) await dl.stopApp(dev, plan.app).catch(() => undefined);
+        const stopped = restart && plan.app ? await dl.stopApp(dev, plan.app).then(() => true, () => false) : false;
+        const newConversation = !agentRun.alive;
         // 에이전트를 띄우지 못해도(설정 파일·claude 문제) 회차를 끊지 않고 그 TC 를 막힘으로 적고 다음으로 간다
         const r = await agentRun.turn(
           c.id,
@@ -395,18 +403,30 @@ export function runQaPlan(planId: string, opts: QaRunOptions, dev: dl.DeviceAdb,
             `QA 계획 "${planId}" 회차 "${run.id}" 의 TC 하나만 실행한다: ${c.id}.`,
             restart
               ? '시작 상태: 앱을 강제 종료해 두었다. launch_app 으로 첫 화면부터 시작한다.'
-              : '시작 상태: 앞 TC 가 통과해 앱 프로세스는 그대로 둔다. launch_app(restart=false) 로 첫 화면부터 시작한다.',
+              : '시작 상태: 앞 TC 가 통과(또는 판정만 못 한 막힘)해 앱을 그대로 둔다. launch_app(resume=true) 로 시작 화면으로 돌아가 시작한다. 다시 띄우지 않는다(restart·resume 없는 launch_app 은 화면을 처음부터 다시 만든다).',
             `scenario_start(name, tc: {plan: "${planId}", case: "${c.id}", run: "${run.id}"}) 로 시작해 TC 모드 절차대로 기대 결과마다 판정하고 scenario_finish 로 끝낸다.`,
             '앞 TC 의 판정·관찰은 이 TC 판정의 근거로 쓰지 않는다.',
             'qa_run_scripts·qa_report 는 부르지 않는다. 다른 TC 는 실행하지 않는다. scenario_finish 뒤 짧게 보고하고 다음 TC 를 기다린다.',
           ].join('\n'),
           timeoutMs,
         );
+        // 실행 측정값 (#141): 새로 연 대화, 강제 종료, 이 TC 에 걸린 시간
+        await dl
+          .addQaRunMetrics(planId, run.id, {
+            conversations: newConversation && !r.notStarted ? 1 : 0,
+            forceStops: stopped ? 1 : 0,
+            ...(signal.aborted ? {} : { caseMs: { [c.id]: Date.now() - t0 } }),
+          })
+          .catch(() => undefined);
         if (signal.aborted) break;
         let mine = (await dl.loadQaRun(planId, run.id)).results.find((x) => x.case === c.id && x.at >= t0);
-        // 결과 없이·실패·막힘·오류로 끝났거나 대화가 길어지면 대화를 닫는다. MCP 서버 메모리에 열린 시나리오·앞 TC 맥락을
-        // 다음 TC 로 넘기지 않으려고. 다음 TC 는 새 대화(와 앱 재시작)로 시작한다
-        if (r.ok && (!mine || mine.status !== 'pass' || r.error || agentRun.turns >= QA_TURNS_PER_CONVERSATION)) await agentRun.close();
+        // 결과 없이·실패·앱 문제 막힘·오류로 끝났거나 대화가 길어지면 대화를 닫는다. MCP 서버 메모리에 열린 시나리오·앞 TC 맥락을
+        // 다음 TC 로 넘기지 않으려고. 다음 TC 는 새 대화(와 앱 재시작)로 시작한다. 판정만 못 한 막힘은 통과처럼 이어 간다 (#159)
+        // 허용 없는 확인 필수 동작 직전에서 멈춘 TC 는 결제·삭제 확인 화면까지 진행된 상태라 판정 불가로 보지 않는다
+        // qa_case_result(manual) 로 적은 막힘은 시나리오가 열려 있을 수 있어 이어 가지 않는다
+        const blockedBy = mine?.status === 'blocked' && ((c.danger && !c.allowDanger) || mine.mode !== 'agent') ? undefined : mine?.blockedBy;
+        const keeps = !!mine && dl.keepsAppState({ status: mine.status, blockedBy });
+        if (r.ok && (!keeps || r.error || agentRun.turns >= QA_TURNS_PER_CONVERSATION)) await agentRun.close();
         if (!mine) {
           // 에이전트가 scenario_finish 없이 끝났으면 열린 기록을 막힘으로 마무리한다 (#101). 대화를 닫은 뒤라 MCP 서버가 다시 쓰지 않는다
           const closed = await dl
@@ -425,7 +445,7 @@ export function runQaPlan(planId: string, opts: QaRunOptions, dev: dl.DeviceAdb,
             await dl.recordQaResult(planId, run.id, { case: c.id, status: 'blocked', mode: 'manual', note: why, ...(report ? { report } : {}) }).catch(() => undefined);
           }
         }
-        prev = { status: mine?.status ?? 'blocked', preconditions: c.preconditions, changedData: r.changedData };
+        prev = { status: mine?.status ?? 'blocked', preconditions: c.preconditions, changedData: r.changedData, ...(blockedBy ? { blockedBy } : {}) };
       }
     } finally {
       await agentRun.close();
