@@ -47,8 +47,9 @@ export function register(server: McpServer): void {
       await guardRisky(a.allowDanger, dev, x, y, node, tree, 'tap');
       // 누르기 전 화면을 지도에 올린다 (#131). 앞 탭의 도착 화면이기도 하다
       await pathSee(dev, dumped);
-      if (a.long) await dl.longPress(dev, x, y);
-      else await dl.tap(dev, x, y);
+      // 셀렉터로 찾으려고 방금 읽은 화면을 관문에 넘긴다: 관문은 다시 덤프하지 않고 포커스 창만 본다 (#178)
+      if (a.long) await dl.longPress(dev, x, y, undefined, dumped);
+      else await dl.tap(dev, x, y, dumped);
       // 녹화: 셀렉터로 눌렀으면 셀렉터를, 아니면 좌표를 남긴다 (셀렉터 쪽이 해상도·레이아웃 변화에 강하다)
       const target = hasSelector(sel) ? cleanSelector(sel) : undefined;
       recordStep(
@@ -107,17 +108,19 @@ export function register(server: McpServer): void {
     async (a) => {
       const dev = await device(a.serial);
       // 결제 창에는 허용된 결제 TC 여도 글자를 넣지 않는다: 계정·카드 입력은 사람이 미리 해 둔다 (#155)
-      const pay = await externalGate(dev);
+      // 한 번 읽은 화면으로 결제 창 확인·칸 찾기·포커스 탭 관문까지 쓴다 (#178)
+      const seen = await dl.dumpHierarchy(dev);
+      const pay = await externalGate(dev, seen.root);
       if (pay.access.payment) throw new Error(`결제 창에는 글자를 넣지 않아요 (계정·카드 입력은 하지 않아요). 이 단계를 막힘(blocked)으로 남기세요`);
       const sel = pickSelector(a);
       let into: dl.ViewNode | undefined;
       if (hasSelector(sel)) {
-        const tree = (await dl.dumpHierarchy(dev)).root;
+        const tree = seen.root;
         into = await resolveNode(dev, sel, tree);
         const { x, y } = dl.center(into);
         // 포커스를 주려는 탭도 기기를 누르는 것이라 tap 과 같은 검사를 거친다
         await guardRisky(a.allowDanger, dev, x, y, into, tree, 'type_text');
-        await dl.tap(dev, x, y);
+        await dl.tap(dev, x, y, seen);
         await dl.sleep(300);
       }
       // 셀렉터로 칸을 탭한 뒤 입력이 실패해도 화면은 바뀌었으므로 그 탭을 조작 로그에 남긴다

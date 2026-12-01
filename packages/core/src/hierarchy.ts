@@ -81,7 +81,8 @@ function toViewNode(raw: RawNode, id: string, depth: number): ViewNode {
   };
 }
 
-export function parseHierarchyXml(xml: string): Hierarchy {
+/** startedAt: 덤프를 시작한 시각 (#178). 화면 나이는 덤프 끝이 아니라 시작부터 센다 (덤프 도중 뜬 팝업이 빠졌을 수 있어서) */
+export function parseHierarchyXml(xml: string, startedAt = Date.now()): Hierarchy {
   const doc = parser.parse(xml);
   const top: RawNode[] = doc?.hierarchy?.node ?? [];
   const root: ViewNode = {
@@ -106,7 +107,7 @@ export function parseHierarchyXml(xml: string): Hierarchy {
     nodeCount++;
     maxDepth = Math.max(maxDepth, n.depth);
   });
-  return { root, capturedAt: Date.now(), nodeCount, maxDepth };
+  return { root, capturedAt: startedAt, nodeCount, maxDepth };
 }
 
 
@@ -118,7 +119,11 @@ const MAX_AGENT_DUMP_FAILURES = 3;
 /** uiautomator dump 출력과 덤프 파일 내용 사이 구분 줄 */
 const XML_MARK = '__DROIDLENS_XML__';
 
-const dumpByAgent = (dev: DeviceAdb) => withAgent(dev, async (a) => parseHierarchyXml(await a.hierarchyXml()));
+const dumpByAgent = (dev: DeviceAdb) =>
+  withAgent(dev, async (a) => {
+    const t = Date.now();
+    return parseHierarchyXml(await a.hierarchyXml(), t);
+  });
 /**
  * 이미 떠 있는 에이전트로만 덤프한다. 없거나 실패하면 undefined (느린 uiautomator 로 넘어가지 않고,
  * 실패 횟수도 세지 않아 에이전트를 내리지 않는다). 조작 로그처럼 없어도 되는 조회에 쓴다
@@ -127,7 +132,8 @@ export async function quickDump(dev: DeviceAdb): Promise<Hierarchy | undefined> 
   const a = await checkedAgent(dev).catch(() => undefined);
   if (!a) return undefined;
   try {
-    return parseHierarchyXml(await a.hierarchyXml());
+    const t = Date.now();
+    return parseHierarchyXml(await a.hierarchyXml(), t);
   } catch {
     return undefined;
   }
@@ -138,7 +144,10 @@ export async function quickDump(dev: DeviceAdb): Promise<Hierarchy | undefined> 
  * 에이전트를 쓸 수 없으면 보통 덤프로 받는다 (rendering=false, 글자 크기는 글자 높이로 추정)
  */
 export async function dumpHierarchyWithRendering(dev: DeviceAdb): Promise<{ hierarchy: Hierarchy; rendering: boolean }> {
-  const r = await withAgent(dev, async (a) => parseHierarchyXml(await a.hierarchyXml(false, true))).catch(() => undefined);
+  const r = await withAgent(dev, async (a) => {
+    const t = Date.now();
+    return parseHierarchyXml(await a.hierarchyXml(false, true), t);
+  }).catch(() => undefined);
   if (r) return { hierarchy: r.value, rendering: true };
   return { hierarchy: await dumpHierarchy(dev), rendering: false };
 }
@@ -180,11 +189,12 @@ export async function dumpHierarchy(dev: DeviceAdb, retries = 3): Promise<Hierar
   let lastErr: unknown;
   for (let i = 0; i < retries; i++) {
     try {
+      const t = Date.now();
       const out = (await dev.execOut(cmd, { timeoutMs: 20_000 })).toString('utf8');
       const at = out.indexOf(XML_MARK);
       const status = at < 0 ? out : out.slice(0, at);
       if (!status.includes('dumped')) throw new Error(status.trim() || 'uiautomator dump 실패');
-      return parseHierarchyXml(out.slice(at + XML_MARK.length).trimStart());
+      return parseHierarchyXml(out.slice(at + XML_MARK.length).trimStart(), t);
     } catch (e) {
       lastErr = e;
       await sleep(400);

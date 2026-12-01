@@ -43,6 +43,8 @@ export function fakeDevice(app, serial = 'fake-1') {
   /** 태스크의 첫 인텐트가 런처 인텐트(MAIN/LAUNCHER)였는지. 아니면 앞으로 가져올 때 실제 Android 처럼 첫 화면을 위에 하나 더 쌓는다 */
   let launcherRoot = false;
   const log = [];
+  /** 포커스·덤프에는 안 잡히고 보이는 창 목록에만 있는 창 패키지 (포커스 없는 팝업, #178) */
+  let overlay = null;
   /** [명령, 받은 시각(ms)]. 기다림 길이처럼 명령 순서만으로 안 보이는 것을 볼 때 쓴다 */
   const stamps = [];
   const top = () => stack.at(-1) ?? { name: '@launcher', backLeft: 0 };
@@ -76,6 +78,11 @@ export function fakeDevice(app, serial = 'fake-1') {
     record(cmd);
     let m;
     if (cmd.startsWith('dumpsys window displays')) return '  mDisplayId=0\n    cur=1080x2400 app=1080x2337';
+    // 보이는 창 목록 (#178): 지금 화면 + 포커스 없는 팝업
+    if (cmd.startsWith('dumpsys window visible')) {
+      const pkgs = [cur().pkg ?? app.pkg, 'com.android.systemui', ...(overlay ? [overlay] : [])];
+      return pkgs.map((p) => `    mOwnerUid=10001 showForAllUsers=false package=${p} appop=NONE`).join('\n');
+    }
     if (cmd.startsWith('dumpsys window')) {
       const s = cur();
       return `  mCurrentFocus=Window{1a2b u0 ${s.pkg ?? app.pkg}/${s.activity}}\n  mFocusedApp=ActivityRecord{3c4d u0 ${s.pkg ?? app.pkg}/${s.activity} t12}`;
@@ -174,6 +181,10 @@ export function fakeDevice(app, serial = 'fake-1') {
       launcherRoot = true;
       alive = names.length > 0;
       for (const n of names) push(n);
+    },
+    /** 포커스 없는 팝업 창을 띄운다(패키지) / 내린다(null). 보이는 창 목록에만 나온다 */
+    setOverlay(pkg) {
+      overlay = pkg;
     },
     /** 화면 크기 조회는 2초 캐시라 시각에 따라 들어가거나 빠진다: 명령 순서 비교에서는 뺀다 */
     commands() {

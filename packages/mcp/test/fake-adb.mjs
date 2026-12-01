@@ -56,6 +56,11 @@ if (mode === 'hang') {
   const cmd = args[1] ?? '';
   log(cmd);
   if (cmd.startsWith('dumpsys window displays')) process.stdout.write('  mDisplayId=0\n    cur=1080x2400\n');
+  // 보이는 창 목록 (#178): 포커스 창 패키지 + visible.txt 에 둔 패키지(포커스 없는 팝업)
+  else if (cmd.startsWith('dumpsys window visible')) {
+    const fp = (read('focus.txt').trim() || 'com.example.app/x').split('/')[0];
+    for (const p of [fp, ...read('visible.txt').split(/\s+/).filter(Boolean)]) process.stdout.write(`    mOwnerUid=10001 package=${p} appop=NONE\n`);
+  }
   // 앞 화면(포커스 창): focus.txt 에 '패키지/액티비티' 를 두면 그것, 없으면 시험 앱
   else if (cmd.startsWith('dumpsys window')) process.stdout.write(`  mCurrentFocus=Window{a1 u0 ${read('focus.txt').trim() || 'com.example.app/com.example.app.MainActivity'}}\n`);
   else if (cmd.startsWith('logcat') || cmd.includes('logcat')) process.stdout.write(read('logcat.txt'));

@@ -126,7 +126,8 @@ export async function followPath(dev: DeviceAdb, pkg: string, start: Snapshot, p
       if (!c) throw new Error(`경로 재생 실패: "${a.label}"을(를) 찾을 수 없습니다`);
       if (DANGEROUS_LABELS.test(c.label)) throw new Error(`확인 필수 버튼("${c.label}")을 누르게 되어 멈춥니다`);
       const { x, y } = center(c.node);
-      await (a.type === 'tap' ? tap(dev, x, y) : longPress(dev, x, y));
+      // 요소를 찾은 화면(s)을 입력 관문에 넘긴다: 방금 읽었으면 다시 덤프하지 않는다 (#178)
+      await (a.type === 'tap' ? tap(dev, x, y, s.hierarchy) : longPress(dev, x, y, undefined, s.hierarchy));
     } else if (a.type === 'swipe') {
       const [x1, y1, x2, y2] = swipeVector(await screenSize(dev), a.direction!);
       await swipe(dev, x1, y1, x2, y2);
