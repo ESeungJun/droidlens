@@ -6,7 +6,7 @@ export default [
     type: "custom",
     title: "데스크톱 껍데기 Tauri 전환 — 구성 (이슈 190)",
     sub: "번호 = 호출 순서. 응답은 같은 길을 거꾸로 간다",
-    shape: "Tauri 껍데기가 웹뷰 화면과 Node sidecar 사이에 서서, 화면의 호출은 JSON 줄로 sidecar 에 넘기고 sidecar 의 바이너리는 Channel 로 화면에 넘기며, OS 기능(대화상자·새 창·외부 링크)은 sidecar 가 껍데기에 되물어 쓴다. sidecar 는 오른쪽의 adb·claude·MCP 를 띄운다",
+    shape: "Tauri 껍데기가 웹뷰 화면과 Node sidecar 사이에 서서, 화면의 호출은 길이 틀(JSON·바이너리)로 sidecar 에 넘기고 sidecar 의 바이너리는 Channel 로 화면에 넘기며, OS 기능(대화상자·새 창·외부 링크)은 sidecar 가 껍데기에 되물어 쓴다. sidecar 는 오른쪽의 adb·claude·MCP 를 띄운다",
     boxes: [
       { id: "ui", at: [0, 1], icon: "browser", title: "화면 (웹뷰)", sub: "React 렌더러 그대로<br>window.dl 모양 유지", kind: "base" },
       { id: "shell", at: [1, 1], icon: "shield", title: "Tauri 껍데기 (Rust)", sub: "창·메뉴·수명 주기<br>dl_invoke · Channel", kind: "new" },
