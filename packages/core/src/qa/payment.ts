@@ -1,5 +1,6 @@
 import { clipLabel } from '../graph-model.js';
 import type { DeviceAdb, InputKind, SeenScreen } from '../adb.js';
+import { checkedAgent } from '../agent.js';
 import { currentScreen } from '../app.js';
 import { dumpHierarchy, type ViewNode } from '../hierarchy.js';
 import type { QaPlan } from './plan.js';
@@ -92,6 +93,8 @@ export async function paymentScreen(
   dev: DeviceAdb,
   ctx: PlanCtx,
   root?: ViewNode,
+  /** 따로 본 앞 창 패키지 (보이는 창 목록에서 찾은 결제 창, #178). 포커스·트리 루트와 같이 판정한다 */
+  extra: string[] = [],
 ): Promise<{ payment: boolean; allowed: boolean; pkg?: string; reason?: string; root?: ViewNode }> {
   const focus = (await currentScreen(dev).catch(() => undefined))?.packageName || undefined;
   // 포커스가 이미 결제 창이면 덤프 없이 바로 판정한다
@@ -102,7 +105,7 @@ export async function paymentScreen(
   // 아니면 트리 맨 위도 본다: 포커스를 받지 않는 결제 팝업(#127 꼴)이 대상 앱 위에 떠 있을 수 있다
   let tree = root;
   if (!tree) tree = (await dumpHierarchy(dev).catch(() => undefined))?.root;
-  const pkgs = [...new Set([focus, rootPackage(tree)].filter((p): p is string => !!p))];
+  const pkgs = [...new Set([focus, rootPackage(tree), ...extra].filter((p): p is string => !!p))];
   if (!pkgs.length) return { payment: true, allowed: false, reason: '앞 화면을 읽지 못해 결제 창인지 알 수 없어요', root: tree };
   let paid: string | undefined;
   for (const pkg of pkgs) {
@@ -120,10 +123,11 @@ export function isPaymentSnapshot(s: { screen: { packageName: string }; hierarch
 }
 
 /**
- * 관문이 다시 덤프하지 않고 쓸 수 있는, 방금 읽은 화면의 최대 나이 (#178).
- * 이보다 오래된 화면은 그사이 결제 팝업이 떴을 수 있어 다시 읽는다. 포커스 창은 나이와 상관없이 늘 입력 직전에 본다
+ * 관문이 다시 덤프하지 않고 쓸 수 있는, 읽은 화면의 최대 나이 (#178). 나이는 덤프를 시작한 시각부터 센다.
+ * 에이전트 없는 uiautomator 덤프는 Flip3 에서 2.3~2.8초 걸려 그 안에 들어오게 잡았다.
+ * 그사이 뜬 포커스 없는 결제 팝업은 재사용 직전의 보이는 창 확인(visibleWindowPackages)이 잡는다. 포커스 창도 늘 입력 직전에 본다
  */
-export const FRESH_SCREEN_MS = 1500;
+export const FRESH_SCREEN_MS = 5000;
 
 /** 관문이 그대로 써도 되는 화면이면 그 트리 (너무 오래됐거나 시각이 미래면 undefined → 다시 덤프) */
 export function freshRoot(seen: SeenScreen | undefined, now = Date.now()): ViewNode | undefined {
@@ -132,17 +136,44 @@ export function freshRoot(seen: SeenScreen | undefined, now = Date.now()): ViewN
   return age >= 0 && age <= FRESH_SCREEN_MS ? seen.root : undefined;
 }
 
+/** 지금 보이는 창들의 패키지 (#178). `dumpsys window visible` 의 package= 줄 (Flip3 왕복 약 0.1초, 덤프의 몇 분의 일). 못 읽거나 비면 undefined */
+export async function visibleWindowPackages(dev: DeviceAdb): Promise<string[] | undefined> {
+  const out = await dev.shell('dumpsys window visible | grep "package="').catch(() => undefined);
+  const pkgs = [...new Set([...(out ?? '').matchAll(/\bpackage=([A-Za-z0-9_.]+)/g)].map((m) => m[1]))];
+  return pkgs.length ? pkgs : undefined;
+}
+
+/**
+ * 관문이 다시 덤프하지 않고 쓸 트리 (#178). 방금 읽은 트리라도 그사이 포커스 없는 결제 팝업(#127 꼴)이 떴을 수 있으니,
+ * 트리가 결제 창이 아니면 보이는 창 목록을 한 번 더 본다. 목록에 결제 창이 있거나 목록을 못 읽으면 재사용하지 않는다(→ 새로 덤프)
+ */
+async function reusableRoot(dev: DeviceAdb, ctx: PlanCtx, seen: SeenScreen | undefined): Promise<{ root?: ViewNode; seenPay?: string[] }> {
+  const root = freshRoot(seen);
+  if (!root) return {};
+  // 에이전트가 떠 있으면 새 덤프가 보이는 창 확인보다 싸다(Flip3 약 0.02초 대 0.11초): 재사용하지 않고 새로 본다
+  if (await checkedAgent(dev).catch(() => undefined)) return {};
+  if (externalPackageAccess(ctx.plan, ctx.caseId, rootPackage(root)).payment) return { root };
+  const visible = await visibleWindowPackages(dev);
+  if (!visible) return {};
+  const seenPay = visible.filter((p) => externalPackageAccess(ctx.plan, ctx.caseId, p).payment);
+  // 결제 창이 보이면 새로 덤프하고, 보이는 결제 창 전부를 판정에 넣는다(트리 맨 위가 결제 창이 아니어도, 하나라도 허용 밖이면 막힘)
+  return seenPay.length ? { seenPay } : { root };
+}
+
 const INPUT_WORD: Record<InputKind, string> = { tap: '누르지', swipe: '밀지', key: '키를 보내지', text: '글자를 넣지' };
 
 /**
  * 기기 입력 관문 (DeviceAdb.inputGuard 에 건다, #155). 입력 직전에 paymentScreen 으로 앞 화면을 보고,
  * 결제 창이면 이 계획·TC 가 다뤄도 될 때만 보낸다. 결제 창에는 허용돼도 글자를 넣지 않는다(계정·카드 입력 안 함).
  * ctx 는 입력마다 부른다: 지금 실행 중인 계획·TC (없으면 TC 밖 → 결제 창은 막힘).
- * seen 이 방금(FRESH_SCREEN_MS 안에) 읽은 화면이면 그 트리를 쓰고 다시 덤프하지 않는다. 포커스 창은 그대로 입력 직전에 본다 (#178)
+ * seen 이 FRESH_SCREEN_MS 안에 읽은 화면이고 에이전트가 없으면, 보이는 창 목록에 결제 창이 없을 때만 그 트리를 쓰고 다시 덤프하지 않는다.
+ * 포커스 창은 그대로 입력 직전에 본다 (#178)
  */
 export function externalInputGuard(dev: DeviceAdb, ctx: () => Promise<PlanCtx>): (kind: InputKind, seen?: SeenScreen) => Promise<void> {
   return async (kind, seen) => {
-    const a = await paymentScreen(dev, await ctx(), freshRoot(seen));
+    const c = await ctx();
+    const r = await reusableRoot(dev, c, seen);
+    const a = await paymentScreen(dev, c, r.root, r.seenPay);
     if (!a.payment) return;
     if (!a.allowed) throw new Error(`${a.reason}. ${INPUT_WORD[kind]} 않았어요. 이 단계를 막힘(blocked)으로 남기세요`);
     if (kind === 'text') throw new Error(`결제 창에는 글자를 넣지 않아요 (계정·카드 입력은 하지 않아요). 이 단계를 막힘(blocked)으로 남기세요`);

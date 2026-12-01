@@ -25,13 +25,14 @@ const appDef = {
   },
 };
 const dumps = (f) => f.commands().filter((c) => c.startsWith('uiautomator dump')).length;
-const focus = (f) => f.commands().filter((c) => c.startsWith('dumpsys window') && !c.startsWith('dumpsys window displays')).length;
+const visible = (f) => f.commands().filter((c) => c.startsWith('dumpsys window visible')).length;
+const focus = (f) => f.commands().filter((c) => c.startsWith('dumpsys window') && !/^dumpsys window (displays|visible)/.test(c)).length;
 const guarded = (f) => {
   f.dev.inputGuard = qa.externalInputGuard(f.dev, async () => ({}));
   return f;
 };
 
-test('freshRoot: 1.5초 안에 읽은 화면만 쓰고, 오래됐거나 시각이 미래면 다시 읽게 한다', () => {
+test('freshRoot: FRESH_SCREEN_MS 안에 읽은 화면만 쓰고, 오래됐거나 시각이 미래면 다시 읽게 한다', () => {
   const root = { children: [] };
   const now = 1_000_000;
   assert.equal(qa.freshRoot({ root, capturedAt: now - 100 }, now), root);
@@ -49,8 +50,9 @@ test('관문: 방금 읽은 화면을 받으면 덤프하지 않고 포커스만
   await f.dev.inputGuard('tap', seen);
   assert.equal(dumps(f), 0, '방금 읽은 화면이면 다시 덤프하지 않음');
   assert.equal(focus(f), 1, '포커스 창은 본다');
+  assert.equal(visible(f), 1, '보이는 창 목록도 본다 (덤프보다 싼 확인)');
   f.log.length = 0;
-  await f.dev.inputGuard('tap', { ...seen, capturedAt: Date.now() - 5000 });
+  await f.dev.inputGuard('tap', { ...seen, capturedAt: Date.now() - qa.FRESH_SCREEN_MS - 1000 });
   assert.equal(dumps(f), 1, '오래된 화면이면 다시 덤프');
   f.log.length = 0;
   await f.dev.inputGuard('tap');
@@ -62,7 +64,7 @@ test('관문: 오래된 깨끗한 화면을 받아도 지금 결제 창이면 �
   f.open('home');
   const clean = await h.dumpHierarchy(f.dev);
   f.open('home', 'pay');
-  await assert.rejects(f.dev.inputGuard('tap', { ...clean, capturedAt: Date.now() - 5000 }), /결제 창\(com\.android\.vending\)/);
+  await assert.rejects(f.dev.inputGuard('tap', { ...clean, capturedAt: Date.now() - qa.FRESH_SCREEN_MS - 1000 }), /결제 창\(com\.android\.vending\)/);
   // 방금 읽은 깨끗한 트리를 받아도 포커스 창이 결제 창이면 막는다
   await assert.rejects(f.dev.inputGuard('tap', { ...clean, capturedAt: Date.now() }), /결제 창\(com\.android\.vending\)/);
 });
@@ -88,4 +90,52 @@ steps:
   const between = before.slice(prevInput + 1).filter((c) => c.startsWith('uiautomator dump')).length;
   assert.equal(between, 1, `앞 입력 뒤 buy 누르기까지 덤프 ${between}회 (찾기 1회여야): ${before.slice(prevInput + 1).join(' | ')}`);
   assert.ok(lastDump > prevInput);
+});
+
+test('관문: 방금 읽은 트리는 앱인데 그사이 포커스 없는 결제 팝업이 보이면 막는다', async () => {
+  const f = guarded(fakeDevice(appDef, 'g4'));
+  f.open('home');
+  const seen = await h.dumpHierarchy(f.dev);
+  // 포커스·트리는 앱 그대로, 보이는 창 목록에만 결제 창이 있다 (#127 꼴 팝업)
+  f.setOverlay('com.android.vending');
+  await assert.rejects(f.dev.inputGuard('tap', seen), /결제 창\(com\.android\.vending\)/);
+  await assert.rejects(f.dev.inputGuard('key', { ...seen, capturedAt: Date.now() }), /결제 창\(com\.android\.vending\)/);
+  f.setOverlay(null);
+  await f.dev.inputGuard('tap', { ...seen, capturedAt: Date.now() });
+});
+
+test('관문: 보이는 창 목록을 못 읽으면 재사용하지 않고 덤프한다', async () => {
+  const f = guarded(fakeDevice(appDef, 'g5'));
+  f.open('home');
+  const seen = await h.dumpHierarchy(f.dev);
+  const shell = f.dev.shell.bind(f.dev);
+  f.dev.shell = async (cmd, o) => (cmd.startsWith('dumpsys window visible') ? '' : shell(cmd, o));
+  f.log.length = 0;
+  await f.dev.inputGuard('tap', { ...seen, capturedAt: Date.now() });
+  assert.equal(dumps(f), 1, '빈 목록은 못 읽은 것으로 보고 덤프');
+});
+
+test('덤프한 화면의 시각은 덤프 끝이 아니라 시작 시각이다', async () => {
+  const f = fakeDevice(appDef, 'g6');
+  f.open('home');
+  const exec = f.dev.execOut.bind(f.dev);
+  f.dev.execOut = async (cmd, o) => {
+    const r = await exec(cmd, o);
+    await new Promise((res) => setTimeout(res, 120));
+    return r;
+  };
+  const before = Date.now();
+  const hh = await h.dumpHierarchy(f.dev);
+  assert.ok(hh.capturedAt - before < 60, `시작 시각이어야: ${hh.capturedAt - before}ms`);
+});
+
+test('관문: 보이는 결제 창이 여럿이면 하나라도 허용 밖이면 막는다', async () => {
+  const f = fakeDevice(appDef, 'g7');
+  const plan = { app: PKG, paymentTest: { enabled: true, packages: [] }, cases: [{ id: 'TC-1', danger: true, allowDanger: true }] };
+  f.dev.inputGuard = qa.externalInputGuard(f.dev, async () => ({ plan, caseId: 'TC-1' }));
+  f.open('home');
+  const seen = await h.dumpHierarchy(f.dev);
+  // Play 결제는 이 TC 에 허용, 카카오페이는 허용 목록 밖. 보이는 창 목록 순서는 Play 가 먼저
+  f.setOverlay('com.android.vending\n    mOwnerUid=10002 package=com.kakaopay.app');
+  await assert.rejects(f.dev.inputGuard('tap', { ...seen, capturedAt: Date.now() }), /결제 창\(com\.kakaopay\.app\)/);
 });
