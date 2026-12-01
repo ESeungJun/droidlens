@@ -98,6 +98,8 @@ function onEvent(e: QaEvent): void {
     const ev = e.event;
     if (ev.kind === 'text') set({ log: push({ kind: 'text', case: e.case, text: ev.text }) });
     else if (ev.kind === 'tool') set({ log: push({ kind: 'tool', case: e.case, text: toolName(ev.name) }), tick: state.tick + 1 });
+    // 도구를 부를 때(tool)는 아직 계획을 쓰기 전이다. 도구가 끝난 뒤(toolResult)에도 다시 읽게 한다 (#184: 계획 목록 TC 수가 늦게 바뀜)
+    else if (ev.kind === 'toolResult') set({ tick: state.tick + 1 });
     else if (ev.kind === 'done' && ev.error) set({ log: push({ kind: 'error', case: e.case, text: ev.error }) });
     else if (ev.kind === 'confirm')
       set({ confirms: [...state.confirms, { id: ev.id, what: ev.what, case: e.case, timeoutMs: ev.timeoutMs, at: Date.now() }] });

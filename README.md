@@ -95,8 +95,8 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts — use the same release tag as the DroidLens app (network mocks need v0.10.0+)
 dependencies {
-    debugImplementation("com.github.ESeungJun.droidlens:sdk:v0.16.0")
-    releaseImplementation("com.github.ESeungJun.droidlens:sdk-noop:v0.16.0")
+    debugImplementation("com.github.ESeungJun.droidlens:sdk:v0.16.1")
+    releaseImplementation("com.github.ESeungJun.droidlens:sdk-noop:v0.16.1")
 }
 
 // Network inspector (if you use OkHttp)
@@ -193,7 +193,7 @@ steps:
 | `wait` | Until an element appears (with `gone: true`, until it disappears) |
 | `startup` | Measures app startup time (`cold`, `runs`); fails if the median exceeds `maxMs` |
 | `matchScreenshot` | Pixel-compares the screen with a baseline image (`name`, `maxDiffPercent` default 0.5, `ignore` selectors, `tolerance` per-channel color tolerance, default 16). The first run saves the current screen as the baseline; the status bar is never compared. On failure the report shows the differences highlighted and a **Use as baseline** button |
-| `assert` | `visible` · `notVisible` · `text` · `activity` · `package` · `network` · `pref` · `db` · `event` · `perf` · `noCrash` |
+| `assert` | `visible` · `notVisible` · `text` · `activity` · `package` · `network` · `pref` · `db` · `event` · `perf` · `noCrash` · `paymentReturn` |
 | Other | `key`, `tapAt`, `sleep`, `launch`, `deeplink`, `screenshot` |
 
 How to run:

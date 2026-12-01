@@ -2,11 +2,11 @@ import { DeviceAdb, sleep } from '../adb.js';
 import { openDeepLink } from '../app.js';
 import { longPress, pressKey, replaceText, swipeDirection, tap, typeText } from '../device.js';
 import { launchAndSettle, type FlowCollector } from '../graph.js';
-import { center, dumpHierarchy, findNodes, riskyTapLabel, riskyTapMessage, type ViewNode } from '../hierarchy.js';
+import { center, dumpHierarchy, findNodes, riskyTapLabel, riskyTapMessage, type Hierarchy, type ViewNode } from '../hierarchy.js';
 import { measureStartup, resetFrameStats } from '../perf.js';
 import { DEFAULT_MAX_DIFF_PERCENT, matchScreenshot } from '../visual.js';
 import { evaluateAssertion } from './assert.js';
-import { findWithin, settle, StepFailure, type StepOutput } from './common.js';
+import { findWithin, findWithinSeen, settle, StepFailure, type StepOutput } from './common.js';
 import { selText } from './describe.js';
 import { MAX_SLEEP_MS, type ScriptStep } from './schema.js';
 
@@ -23,6 +23,8 @@ export interface StepContext {
   defaultTimeout: number;
   /** 실행 시작 시각 (기기 시계). assert 의 네트워크·이벤트·크래시 기준 */
   since: number;
+  /** 결제 창 판정이 본 앞 창 기록 (assert paymentReturn, #180) */
+  fronts?: string[][];
   flow?: FlowCollector;
   signal?: AbortSignal;
   /** 단계가 만든 이미지를 기록 쪽에 넘기는 칸 */
@@ -42,8 +44,9 @@ type Runner<K extends StepKind> = (arg: StepArg<K>, c: StepContext) => Promise<s
  * 누를 좌표에서 실제로 반응할 요소(와 셀렉터로 찾은 요소)의 라벨을 보고 확인 필수면 단계를 실패시킨다.
  * MCP tap 도구와 같은 검사다. 검사가 '어떤 경로로 눌렀나'가 아니라 '무엇이 눌리나'를 따라가게 한다
  */
-async function refuseRiskyTap(dev: DeviceAdb, x: number, y: number, node?: ViewNode): Promise<void> {
-  const risky = riskyTapLabel((await dumpHierarchy(dev)).root, x, y, node);
+async function refuseRiskyTap(dev: DeviceAdb, x: number, y: number, node?: ViewNode, seen?: Hierarchy): Promise<void> {
+  // 요소를 찾으려고 방금 읽은 화면이 있으면 그것으로 본다 (MCP tap 도 찾은 트리로 본다, #178)
+  const risky = riskyTapLabel((seen ?? (await dumpHierarchy(dev))).root, x, y, node);
   if (risky) throw new StepFailure(riskyTapMessage(risky, '실행'));
 }
 
@@ -51,16 +54,18 @@ async function refuseRiskyTap(dev: DeviceAdb, x: number, y: number, node?: ViewN
 const press =
   (kind: 'tap' | 'longPress') =>
   async (t: StepArg<'tap'> & StepArg<'longPress'>, { dev, defaultTimeout, flow, guardDanger }: StepContext): Promise<string> => {
-    const n = await findWithin(dev, t, t.timeout ?? defaultTimeout);
-    if (!n) {
+    const found = await findWithinSeen(dev, t, t.timeout ?? defaultTimeout);
+    if (!found) {
       if (t.optional) return 'skip';
       throw new StepFailure(`요소를 찾지 못했습니다 (${t.timeout ?? defaultTimeout}ms): ${selText(t)}`);
     }
+    const { node: n, seen } = found;
     const { x, y } = center(n);
-    if (guardDanger) await refuseRiskyTap(dev, x, y, n);
+    if (guardDanger) await refuseRiskyTap(dev, x, y, n, seen);
     flow?.note({ type: kind === 'tap' ? 'tap' : 'longpress', x, y });
-    if (kind === 'tap') await tap(dev, x, y);
-    else await longPress(dev, x, y);
+    // 찾은 화면을 입력 관문에 넘긴다: 방금 읽은 화면이면 다시 덤프하지 않고 포커스 창만 본다 (#178)
+    if (kind === 'tap') await tap(dev, x, y, seen);
+    else await longPress(dev, x, y, undefined, seen);
     await settle(dev);
     return `${n.className.split('.').pop()} "${n.text || n.contentDesc}" @${Math.round(x)},${Math.round(y)}`;
   };
@@ -75,11 +80,11 @@ const tapAt: Runner<'tapAt'> = async (p, { dev, flow, guardDanger }) => {
 
 const type: Runner<'type'> = async (t, { dev, defaultTimeout, flow }) => {
   if (t.into) {
-    const n = await findWithin(dev, t.into, defaultTimeout);
-    if (!n) throw new StepFailure(`입력창을 찾지 못했습니다: ${selText(t.into)}`);
-    const { x, y } = center(n);
+    const found = await findWithinSeen(dev, t.into, defaultTimeout);
+    if (!found) throw new StepFailure(`입력창을 찾지 못했습니다: ${selText(t.into)}`);
+    const { x, y } = center(found.node);
     flow?.note({ type: 'tap', x, y });
-    await tap(dev, x, y);
+    await tap(dev, x, y, found.seen);
     await sleep(300);
   }
   if (t.clear) await replaceText(dev, t.text);
@@ -193,7 +198,7 @@ const startup: Runner<'startup'> = async (arg, { dev, app, flow, signal }) => {
   return detail;
 };
 
-const assertStep: Runner<'assert'> = (a, { dev, app, since }) => evaluateAssertion(dev, app, a, { since });
+const assertStep: Runner<'assert'> = (a, { dev, app, since, fronts }) => evaluateAssertion(dev, app, a, { since, fronts });
 
 /**
  * 단계 종류 → 실행기. 적힌 순서가 고르는 순서다 (검증을 거치지 않은 단계 객체에 키가 여럿이어도 예전처럼 앞의 것을 고른다).

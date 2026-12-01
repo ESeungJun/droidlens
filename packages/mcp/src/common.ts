@@ -27,6 +27,10 @@ export async function device(serial?: string): Promise<dl.DeviceAdb> {
 function guarded(dev: dl.DeviceAdb): dl.DeviceAdb {
   dev.inputGuard = dl.externalInputGuard(dev, planCtx);
   dev.paymentPackages = async () => dl.paymentPackages((await planCtx()).plan);
+  // 시나리오 동안 결제 창 판정이 본 앞 창을 모은다 (scenario_step assert paymentReturn, #180)
+  dev.onFront = (pkgs) => {
+    if (recorder.active) dl.pushFront(recorder.fronts, pkgs);
+  };
   return dev;
 }
 
@@ -319,7 +323,9 @@ export const recorder: {
   path?: dl.TcPath;
   /** 조작 번호. 조작 로그를 남길 때마다 하나씩 는다. 탭과 다음 화면 확인 사이에 다른 조작이 끼었는지 이것으로 안다 */
   seq: number;
-} = { active: false, steps: [], mocks: new Map(), actions: [], seq: 0 };
+  /** 이 시나리오 동안 결제 창 판정이 본 앞 창 기록 (한 번에 본 패키지들씩). assert paymentReturn 이 쓴다 (#180) */
+  fronts: string[][];
+} = { active: false, steps: [], mocks: new Map(), actions: [], seq: 0, fronts: [] };
 
 /**
  * 시나리오 진행 중이면 조작 로그를 남긴다 (스크립트로 녹화되지 않는 조작도 포함: 좌표 스와이프·앱 종료·목·Prefs 변경 등).

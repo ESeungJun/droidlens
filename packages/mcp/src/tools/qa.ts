@@ -167,8 +167,11 @@ export function register(server: McpServer): void {
           : r.source.kind === 'figma'
             ? `디자인 TC 의 design.figma 에 이 링크를 씁니다. 화면 내용은 Figma 커넥터로 봅니다`
             : `글 ${r.textLength?.toLocaleString() ?? 0}자 — qa_source_read 로 읽으세요`;
-      const tc = r.tcImport
-        ? `TC 표를 알아보고 TC ${r.tcImport.cases}개를 원문 그대로 가져왔습니다 (TC 문서 갈래, ${r.tcImport.sheets.map((s) => `${s.sheet || 'CSV'} ${s.cases}개`).join(', ')}). ` +
+      const ti = r.tcImport;
+      // 같은 표의 새 판이면 새·바뀐 TC 만 반영하고 그대로인 행은 다시 넣지 않는다 (#184)
+      const merged = ti && (ti.changed || ti.same) ? ` 계획의 TC 와 맞대어 새 TC ${ti.added ?? 0}개를 더하고 바뀐 TC ${ti.changed ?? 0}개를 고쳤습니다. 그대로인 ${ti.same ?? 0}개는 다시 넣지 않았습니다.` : '';
+      const tc = ti
+        ? `TC 표를 알아보고 TC ${ti.cases}개를 원문 그대로 가져왔습니다 (TC 문서 갈래, 표 ${ti.sheets.map((s) => `${s.sheet || 'CSV'} ${s.cases}행`).join(', ')}).${merged} ` +
           '이 TC 들은 옮겨 적거나 다시 만들지 마세요. qa_plan_save 에서는 {id, requirements, danger?} 만 적어 요구사항을 잇고, 문서가 덮지 못한 요구사항만 새 TC 로 내세요 (추가 제안이 됩니다)'
         : r.tcTables
           ? `표의 머리글을 알아보지 못했습니다. TC 표라면 사용자에게 DroidLens QA 탭에서 열을 골라 가져오게 안내하세요`
