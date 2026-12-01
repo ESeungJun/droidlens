@@ -18,7 +18,7 @@ export default [
     ],
     lines: [
       { from: "ui", to: "shell", num: 1, label: "invoke(채널, 인자)", fromSide: "right", toSide: "left" },
-      { from: "shell", to: "car", num: 2, label: "stdin 길이 틀 (JSON·바이너리)", fromSide: "right", toSide: "left" },
+      { from: "shell", to: "car", num: 2, label: "stdin 틀", fromSide: "right", toSide: "left" },
       { from: "car", to: "os", num: 3, label: "Host 요청", fromSide: "bottom", toSide: "right" },
       { from: "shell", to: "ui", num: 4, label: "바이너리 Channel (미러 영상·스냅샷)", fromSide: "bottom", toSide: "bottom", dashed: true, k: "ok", via: [[460, 300], [130, 300]], labelAt: [295, 322] },
       { from: "car", to: "adb", label: "기기 명령", fromSide: "top", toSide: "left" },
