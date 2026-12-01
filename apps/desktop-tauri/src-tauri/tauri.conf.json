@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DroidLensTauri",
+  "version": "0.16.0",
+  "identifier": "io.github.eseungjun.droidlens.tauri-spike",
+  "build": {
+    "frontendDist": "../../desktop/out/renderer"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "icon": [
+      "icons/icon.icns"
+    ],
+    "resources": {
+      "../dist-sidecar/sidecar.mjs": "sidecar.mjs",
+      "../dist-bin/node": "node",
+      "../dist-res/mcp/": "mcp/",
+      "../dist-res/scrcpy/": "scrcpy/",
+      "../dist-res/agent/": "agent/",
+      "../dist-res/agents/": "agents/"
+    }
+  }
+}

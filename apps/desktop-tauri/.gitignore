@@ -1,0 +1,5 @@
+dist-sidecar/
+dist-bin/
+dist-res/
+src-tauri/target/
+src-tauri/gen/
