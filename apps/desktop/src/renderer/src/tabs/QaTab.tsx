@@ -1592,7 +1592,8 @@ function RunStep({ view, setView }: { view: QaPlanView; setView: (v: QaPlanView)
 
 /**
  * 결제 시험 스위치 (#155). 계획 단위로 두고 기본은 꺼짐. 켜면 Play 결제와 적어 둔 결제 앱 창을,
- * 사람이 허용한 확인 필수 TC 에서만 다룬다. 켜기 전에 실결제 주의 안내를 보여 주고 확인받는다
+ * 사람이 허용한 확인 필수 TC 에서만 다룬다. 켜기 전에 실결제 주의 안내를 보여 주고 확인받는다.
+ * 결제 앱 목록은 꺼진 채로도 저장한다 (#170): 목록의 앱은 꺼져 있을 때 결제 창으로 막히므로, 넓히는 쪽이 아니라 확인 없이 둔다
  */
 function PaymentTestCard({ view, setView, locked }: { view: QaPlanView; setView: (v: QaPlanView) => void; locked: boolean }) {
   const { run, toast } = useApp();
@@ -1603,11 +1604,13 @@ function PaymentTestCard({ view, setView, locked }: { view: QaPlanView; setView:
   const [asking, setAsking] = useState(false);
   const armed = plan.cases.filter((c) => c.danger && c.allowDanger);
   const list = pkgs.split(/[\s,]+/).map((p) => p.trim()).filter(Boolean);
+  const changed = list.join('\n') !== cur.packages.join('\n');
   const save = async (enabled: boolean, confirmed: boolean) => {
     if ((await run(api.qaPaymentTest(plan.id, { enabled, packages: list, confirmed }))) === undefined) return;
     setAsking(false);
     setView(await api.qaPlanGet(plan.id));
-    toast(enabled ? t('결제 시험을 켰어요') : t('결제 시험을 껐어요'));
+    // 꺼진 채 목록만 저장했으면 그렇게 알린다
+    toast(enabled ? t('결제 시험을 켰어요') : cur.enabled ? t('결제 시험을 껐어요') : t('결제 앱 목록을 저장했어요'));
   };
   return (
     <div className="card">
@@ -1617,11 +1620,11 @@ function PaymentTestCard({ view, setView, locked }: { view: QaPlanView; setView:
         <span className="faint">
           {cur.enabled
             ? t('허용한 확인 필수 TC {n}개가 Play 결제와 아래 결제 앱 창을 다뤄요.', { n: armed.length })
-            : t('꺼져 있으면 결제 창이 뜨는 순간 누르지 않고 막힘으로 남겨요.')}
+            : t('꺼져 있으면 Play 결제와 아래 결제 앱 창이 뜨는 순간 누르지 않고 막힘으로 남겨요.')}
         </span>
       </div>
       <label className="qa-field" style={{ marginTop: 8 }}>
-        <span>{t('함께 다룰 결제 앱 (패키지 이름, 한 줄에 하나)')}</span>
+        <span>{t('결제 앱 (패키지 이름, 한 줄에 하나)')}</span>
         <textarea className="input" rows={2} value={pkgs} disabled={locked || asking} placeholder="com.example.pay" onChange={(e) => setPkgs(e.target.value)} />
       </label>
       {asking ? (
@@ -1649,14 +1652,19 @@ function PaymentTestCard({ view, setView, locked }: { view: QaPlanView; setView:
               <button className="btn sm" disabled={locked} onClick={() => save(false, false)}>
                 {t('끄기')}
               </button>
-              <button className="btn sm" disabled={locked || list.join('\n') === cur.packages.join('\n')} onClick={() => setAsking(true)}>
+              <button className="btn sm" disabled={locked || !changed} onClick={() => setAsking(true)}>
                 {t('결제 앱 목록 저장…')}
               </button>
             </>
           ) : (
-            <button className="btn sm" disabled={locked} onClick={() => setAsking(true)}>
-              {t('결제 시험 켜기…')}
-            </button>
+            <>
+              <button className="btn sm" disabled={locked || !changed} onClick={() => save(false, false)}>
+                {t('결제 앱 목록 저장')}
+              </button>
+              <button className="btn sm" disabled={locked} onClick={() => setAsking(true)}>
+                {t('결제 시험 켜기…')}
+              </button>
+            </>
           )}
         </div>
       )}

@@ -40,6 +40,19 @@ test('결제 시험은 기본 꺼짐이고, 켜려면 실결제 주의 확인(ac
   assert.equal((await qa.setQaPaymentTest(id, { enabled: false })).paymentTest.enabled, false);
 });
 
+test('결제 앱 목록은 꺼진 채로 확인 없이 저장하고, 꺼진 계획에서도 목록의 앱은 결제 창으로 막힌다 (#170)', async () => {
+  const id = await setup();
+  const off = await qa.setQaPaymentTest(id, { enabled: false, packages: [PAY] });
+  assert.equal(off.paymentTest.enabled, false);
+  assert.deepEqual(off.paymentTest.packages, [PAY]);
+  const a = qa.externalPackageAccess(off, 'TC-001', PAY);
+  assert.equal(a.payment, true, '목록의 앱은 결제 창');
+  assert.equal(a.allowed, false, '꺼져 있으니 막힘');
+  // 끄기는 목록을 지우지 않는다
+  await qa.setQaPaymentTest(id, { enabled: true, packages: [PAY], ack: qa.PAYMENT_TEST_ACK });
+  assert.deepEqual((await qa.setQaPaymentTest(id, { enabled: false })).paymentTest.packages, [PAY]);
+});
+
 test('허용 목록 패키지 형식을 검사하고, 대상 앱 자신·빈 목록 밖 값은 받지 않는다', async () => {
   const id = await setup();
   await assert.rejects(qa.setQaPaymentTest(id, { enabled: true, packages: ['not a pkg'], ack: qa.PAYMENT_TEST_ACK }));
