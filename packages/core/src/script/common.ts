@@ -1,6 +1,6 @@
 import { DeviceAdb, sleep } from '../adb.js';
 import { checkedAgent, ensureAgent } from '../agent.js';
-import { dumpHierarchy, findNodes, type Selector, type ViewNode } from '../hierarchy.js';
+import { dumpHierarchy, findNodes, type Hierarchy, type Selector, type ViewNode } from '../hierarchy.js';
 
 /** 단계 실행기·검사기·실행 흐름이 함께 쓰는 것: 단계 실패, 단계가 남기는 이미지, 요소 기다리기, 조작 뒤 대기 */
 
@@ -15,11 +15,16 @@ export interface StepOutput {
 
 /** 셀렉터에 맞는 첫 요소를 timeoutMs 동안 0.3초마다 찾는다. 없으면 undefined */
 export async function findWithin(dev: DeviceAdb, sel: Selector, timeoutMs: number): Promise<ViewNode | undefined> {
+  return (await findWithinSeen(dev, sel, timeoutMs))?.node;
+}
+
+/** findWithin 과 같고, 요소를 찾은 화면(덤프)도 돌려준다. 누를 때 입력 관문에 넘겨 다시 덤프하지 않게 (#178) */
+export async function findWithinSeen(dev: DeviceAdb, sel: Selector, timeoutMs: number): Promise<{ node: ViewNode; seen: Hierarchy } | undefined> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const h = await dumpHierarchy(dev).catch(() => undefined);
     const [n] = h ? findNodes(h.root, sel) : [];
-    if (n) return n;
+    if (n) return { node: n, seen: h! };
     if (Date.now() >= deadline) return undefined;
     await sleep(300);
   }

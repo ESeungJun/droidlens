@@ -1,5 +1,5 @@
 import { clipLabel } from '../graph-model.js';
-import type { DeviceAdb, InputKind } from '../adb.js';
+import type { DeviceAdb, InputKind, SeenScreen } from '../adb.js';
 import { currentScreen } from '../app.js';
 import { dumpHierarchy, type ViewNode } from '../hierarchy.js';
 import type { QaPlan } from './plan.js';
@@ -119,16 +119,30 @@ export function isPaymentSnapshot(s: { screen: { packageName: string }; hierarch
   return [s.screen.packageName, rootPackage(s.hierarchy.root)].find((p) => !!p && packages.includes(p));
 }
 
+/**
+ * 관문이 다시 덤프하지 않고 쓸 수 있는, 방금 읽은 화면의 최대 나이 (#178).
+ * 이보다 오래된 화면은 그사이 결제 팝업이 떴을 수 있어 다시 읽는다. 포커스 창은 나이와 상관없이 늘 입력 직전에 본다
+ */
+export const FRESH_SCREEN_MS = 1500;
+
+/** 관문이 그대로 써도 되는 화면이면 그 트리 (너무 오래됐거나 시각이 미래면 undefined → 다시 덤프) */
+export function freshRoot(seen: SeenScreen | undefined, now = Date.now()): ViewNode | undefined {
+  if (!seen) return undefined;
+  const age = now - seen.capturedAt;
+  return age >= 0 && age <= FRESH_SCREEN_MS ? seen.root : undefined;
+}
+
 const INPUT_WORD: Record<InputKind, string> = { tap: '누르지', swipe: '밀지', key: '키를 보내지', text: '글자를 넣지' };
 
 /**
  * 기기 입력 관문 (DeviceAdb.inputGuard 에 건다, #155). 입력 직전에 paymentScreen 으로 앞 화면을 보고,
  * 결제 창이면 이 계획·TC 가 다뤄도 될 때만 보낸다. 결제 창에는 허용돼도 글자를 넣지 않는다(계정·카드 입력 안 함).
- * ctx 는 입력마다 부른다: 지금 실행 중인 계획·TC (없으면 TC 밖 → 결제 창은 막힘)
+ * ctx 는 입력마다 부른다: 지금 실행 중인 계획·TC (없으면 TC 밖 → 결제 창은 막힘).
+ * seen 이 방금(FRESH_SCREEN_MS 안에) 읽은 화면이면 그 트리를 쓰고 다시 덤프하지 않는다. 포커스 창은 그대로 입력 직전에 본다 (#178)
  */
-export function externalInputGuard(dev: DeviceAdb, ctx: () => Promise<PlanCtx>): (kind: InputKind) => Promise<void> {
-  return async (kind) => {
-    const a = await paymentScreen(dev, await ctx());
+export function externalInputGuard(dev: DeviceAdb, ctx: () => Promise<PlanCtx>): (kind: InputKind, seen?: SeenScreen) => Promise<void> {
+  return async (kind, seen) => {
+    const a = await paymentScreen(dev, await ctx(), freshRoot(seen));
     if (!a.payment) return;
     if (!a.allowed) throw new Error(`${a.reason}. ${INPUT_WORD[kind]} 않았어요. 이 단계를 막힘(blocked)으로 남기세요`);
     if (kind === 'text') throw new Error(`결제 창에는 글자를 넣지 않아요 (계정·카드 입력은 하지 않아요). 이 단계를 막힘(blocked)으로 남기세요`);

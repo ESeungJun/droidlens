@@ -1,4 +1,4 @@
-import { Adb, DeviceAdb, quoteShell, sleep } from './adb.js';
+import { Adb, DeviceAdb, quoteShell, sleep, type SeenScreen } from './adb.js';
 import { withAgent } from './agent.js';
 
 export interface DeviceSummary {
@@ -125,13 +125,14 @@ export async function screenshot(dev: DeviceAdb): Promise<Buffer> {
 
 // ---------- 입력 ----------
 
-export async function tap(dev: DeviceAdb, x: number, y: number): Promise<void> {
-  await dev.inputGuard?.('tap');
+/** seen: 누를 곳을 찾으려고 방금 읽은 화면. 관문이 그 트리를 쓰고 다시 덤프하지 않는다 (#178) */
+export async function tap(dev: DeviceAdb, x: number, y: number, seen?: SeenScreen): Promise<void> {
+  await dev.inputGuard?.('tap', seen);
   await dev.shell(`input tap ${Math.round(x)} ${Math.round(y)}`);
 }
 
-export async function longPress(dev: DeviceAdb, x: number, y: number, durationMs = 800): Promise<void> {
-  await dev.inputGuard?.('tap');
+export async function longPress(dev: DeviceAdb, x: number, y: number, durationMs = 800, seen?: SeenScreen): Promise<void> {
+  await dev.inputGuard?.('tap', seen);
   const xi = Math.round(x);
   const yi = Math.round(y);
   await dev.shell(`input swipe ${xi} ${yi} ${xi} ${yi} ${Math.round(durationMs) || 800}`);
