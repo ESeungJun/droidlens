@@ -134,6 +134,17 @@ test('결제 창: 모든 입력 도구(키·밀기·스크립트)는 한 관문�
     const sw = await s.call('swipe', { direction: 'up' });
     assert.equal(sw.isError, true);
     assert.match(sw.text, /밀지 않았어요/);
+    // #171: 셀렉터로 누른 tap 도 "누르지 않았어요" 로 막힌다 (화면 읽기 문구가 아니라)
+    const tp = await s.call('tap', { text: '결제하기' });
+    assert.equal(tp.isError, true);
+    assert.match(tp.text, /누르지 않았어요/);
+    assert.doesNotMatch(tp.text, /화면을 읽지 않았어요/);
+    const lp = await s.call('tap', { text: '결제하기', long: true });
+    assert.match(lp.text, /누르지 않았어요/);
+    // 화면만 읽는 도구는 지금처럼 "화면을 읽지 않았어요"
+    const vh = await s.call('view_hierarchy');
+    assert.equal(vh.isError, true);
+    assert.match(vh.text, /화면을 읽지 않았어요/);
     await s.call('script_write', { yaml: 'name: pay-tap\napp: com.example.app\nsteps:\n  - tapAt: { x: 540, y: 450 }\n  - key: back\n' });
     const sr = await s.call('script_run', { script: 'pay-tap' });
     assert.match(sr.text, /FAIL|실패/, sr.text);

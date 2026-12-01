@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as dl from '@droidlens/core';
-import { device, hasSelector, resolveNode, recordStep, logAction, nodeLabel, recorder, cleanSelector, pathSee, pathNote, text, serialArg, selectorShape, pickSelector, describeNode, readOnly, acts, allowDangerArg, guardRisky, externalGate, externalRead, PIXELS } from '../common.js';
+import { device, hasSelector, resolveNode, recordStep, logAction, nodeLabel, recorder, cleanSelector, pathSee, pathNote, text, serialArg, selectorShape, pickSelector, describeNode, readOnly, acts, allowDangerArg, guardRisky, externalGate, externalRead, TAP_BLOCKED, PIXELS } from '../common.js';
 
 export function register(server: McpServer): void {
   // ---------- 조작 ----------
@@ -33,7 +33,7 @@ export function register(server: McpServer): void {
         dumped = await dl.dumpHierarchy(dev);
         tree = dumped.root;
         // 결제 창이면 허용 없을 때 여기서 막고, 허용돼도 요소 설명 대신 정리한 묶음만 돌려준다 (#155)
-        const ext = await externalRead(dev, tree);
+        const ext = await externalRead(dev, tree, TAP_BLOCKED);
         try {
           node = await resolveNode(dev, sel, tree);
         } catch (e) {
