@@ -84,10 +84,30 @@ export function rootPackage(root: ViewNode | undefined): string | undefined {
 
 type PlanCtx = { plan?: Pick<QaPlan, 'app' | 'paymentTest' | 'cases'>; caseId?: string };
 
+type Access = { payment: boolean; allowed: boolean; pkg?: string; reason?: string };
+
+/**
+ * 후보 패키지 전부를 하나씩 판정한다 (#178). 허용 안 된 결제 창이 하나라도 있으면 막고, 후보가 비면 막는다(닫힌 쪽).
+ * 결제 창이 있고 전부 허용이면 허용, 결제 창이 없으면 결제 아님
+ */
+function judgePackages(ctx: PlanCtx, pkgs: string[]): Access {
+  if (!pkgs.length) return { payment: true, allowed: false, reason: '앞 화면을 읽지 못해 결제 창인지 알 수 없어요' };
+  let paid: string | undefined;
+  for (const pkg of pkgs) {
+    const a = externalPackageAccess(ctx.plan, ctx.caseId, pkg);
+    if (!a.payment) continue;
+    if (!a.allowed) return { ...a, pkg };
+    paid ??= pkg;
+  }
+  return paid ? { payment: true, allowed: true, pkg: paid } : { payment: false, allowed: true };
+}
+
+const uniq = (xs: (string | undefined)[]) => [...new Set(xs.filter((p): p is string => !!p))];
+
 /**
  * 앞 화면이 결제 창인지와 이 계획·TC 가 다뤄도 되는지 (#155). 입력·읽기·기록이 모두 이 판정 하나를 쓴다.
- * 포커스 창 패키지와 화면 트리 루트 패키지를 둘 다 보고, 하나라도 결제 창이면 결제 창이다(허용도 둘 다 돼야).
- * 트리를 받지 않았으면 포커스가 결제 창일 때만 덤프 없이 판정하고, 아니면 늘 트리를 덤프해 둘 다 본다. 둘 다 못 읽으면 막는다(닫힌 쪽)
+ * 후보 = 포커스 창 패키지 + 화면 트리 루트 패키지 + extra(보이는 창 목록에서 따로 본 결제 창). 전부를 judgePackages 로 판정한다.
+ * 트리를 받지 않았으면 덤프한다. 덤프를 건너뛰는 것은 이미 아는 후보만으로 막힘이 정해질 때뿐이다(허용은 늘 후보 전부를 본 뒤에)
  */
 export async function paymentScreen(
   dev: DeviceAdb,
@@ -95,26 +115,16 @@ export async function paymentScreen(
   root?: ViewNode,
   /** 따로 본 앞 창 패키지 (보이는 창 목록에서 찾은 결제 창, #178). 포커스·트리 루트와 같이 판정한다 */
   extra: string[] = [],
-): Promise<{ payment: boolean; allowed: boolean; pkg?: string; reason?: string; root?: ViewNode }> {
+): Promise<Access & { root?: ViewNode }> {
   const focus = (await currentScreen(dev).catch(() => undefined))?.packageName || undefined;
-  // 포커스가 이미 결제 창이면 덤프 없이 바로 판정한다
-  if (focus && !root) {
-    const a = externalPackageAccess(ctx.plan, ctx.caseId, focus);
-    if (a.payment) return { ...a, pkg: focus };
+  if (!root) {
+    // 덤프 생략은 막힘에만: 포커스·extra 중 허용 안 된 결제 창이 있으면 트리를 더 봐도 막힘이다
+    const early = judgePackages(ctx, uniq([focus, ...extra]));
+    if (early.payment && !early.allowed && early.pkg) return early;
   }
-  // 아니면 트리 맨 위도 본다: 포커스를 받지 않는 결제 팝업(#127 꼴)이 대상 앱 위에 떠 있을 수 있다
-  let tree = root;
-  if (!tree) tree = (await dumpHierarchy(dev).catch(() => undefined))?.root;
-  const pkgs = [...new Set([focus, rootPackage(tree), ...extra].filter((p): p is string => !!p))];
-  if (!pkgs.length) return { payment: true, allowed: false, reason: '앞 화면을 읽지 못해 결제 창인지 알 수 없어요', root: tree };
-  let paid: string | undefined;
-  for (const pkg of pkgs) {
-    const a = externalPackageAccess(ctx.plan, ctx.caseId, pkg);
-    if (!a.payment) continue;
-    if (!a.allowed) return { ...a, pkg, root: tree };
-    paid ??= pkg;
-  }
-  return paid ? { payment: true, allowed: true, pkg: paid, root: tree } : { payment: false, allowed: true, root: tree };
+  // 포커스를 받지 않는 결제 팝업(#127 꼴)이 대상 앱 위에 떠 있을 수 있어 트리 맨 위도 본다
+  const tree = root ?? (await dumpHierarchy(dev).catch(() => undefined))?.root;
+  return { ...judgePackages(ctx, uniq([focus, rootPackage(tree), ...extra])), root: tree };
 }
 
 /** 스냅샷(포커스 창·트리 루트)이 결제 창인지. 화면 지도는 결제 창을 담지 않는다 */
@@ -144,20 +154,20 @@ export async function visibleWindowPackages(dev: DeviceAdb): Promise<string[] | 
 }
 
 /**
- * 관문이 다시 덤프하지 않고 쓸 트리 (#178). 방금 읽은 트리라도 그사이 포커스 없는 결제 팝업(#127 꼴)이 떴을 수 있으니,
- * 트리가 결제 창이 아니면 보이는 창 목록을 한 번 더 본다. 목록에 결제 창이 있거나 목록을 못 읽으면 재사용하지 않는다(→ 새로 덤프)
+ * 관문이 다시 덤프하지 않고 쓸 트리와 따로 본 결제 창 (#178). 방금 읽은 트리라도 그사이 포커스 없는 결제 팝업(#127 꼴)이 떴을 수 있으니
+ * 재사용할 때는 늘 보이는 창 목록을 읽어, 거기 보이는 결제 창을 전부 판정 후보로 넘긴다. 목록을 못 읽으면 재사용하지 않는다(→ 새로 덤프).
+ * 후보를 줄이는 것은 덤프 생략에만 쓰고 판정은 건너뛰지 않는다
  */
-async function reusableRoot(dev: DeviceAdb, ctx: PlanCtx, seen: SeenScreen | undefined): Promise<{ root?: ViewNode; seenPay?: string[] }> {
+async function reusableRoot(dev: DeviceAdb, ctx: PlanCtx, seen: SeenScreen | undefined): Promise<{ root?: ViewNode; seenPay: string[] }> {
   const root = freshRoot(seen);
-  if (!root) return {};
+  if (!root) return { seenPay: [] };
   // 에이전트가 떠 있으면 새 덤프가 보이는 창 확인보다 싸다(Flip3 약 0.02초 대 0.11초): 재사용하지 않고 새로 본다
-  if (await checkedAgent(dev).catch(() => undefined)) return {};
-  if (externalPackageAccess(ctx.plan, ctx.caseId, rootPackage(root)).payment) return { root };
+  if (await checkedAgent(dev).catch(() => undefined)) return { seenPay: [] };
+  // 재사용하면 트리 루트가 결제 창이어도 늘 보이는 창 목록을 읽는다. 못 읽거나 비면 재사용하지 않는다(닫힌 쪽)
   const visible = await visibleWindowPackages(dev);
-  if (!visible) return {};
-  const seenPay = visible.filter((p) => externalPackageAccess(ctx.plan, ctx.caseId, p).payment);
-  // 결제 창이 보이면 새로 덤프하고, 보이는 결제 창 전부를 판정에 넣는다(트리 맨 위가 결제 창이 아니어도, 하나라도 허용 밖이면 막힘)
-  return seenPay.length ? { seenPay } : { root };
+  if (!visible) return { seenPay: [] };
+  // 보이는 결제 창은 전부 판정 후보로 넘긴다. 목록이 지금 보이는 창 전부라 트리를 새로 덤프할 까닭은 없다
+  return { root, seenPay: visible.filter((p) => externalPackageAccess(ctx.plan, ctx.caseId, p).payment) };
 }
 
 const INPUT_WORD: Record<InputKind, string> = { tap: '누르지', swipe: '밀지', key: '키를 보내지', text: '글자를 넣지' };

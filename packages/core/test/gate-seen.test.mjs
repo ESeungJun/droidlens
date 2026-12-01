@@ -139,3 +139,25 @@ test('관문: 보이는 결제 창이 여럿이면 하나라도 허용 밖이면
   f.setOverlay('com.android.vending\n    mOwnerUid=10002 package=com.kakaopay.app');
   await assert.rejects(f.dev.inputGuard('tap', { ...seen, capturedAt: Date.now() }), /결제 창\(com\.kakaopay\.app\)/);
 });
+
+const allowPlan = { app: PKG, paymentTest: { enabled: true, packages: [] }, cases: [{ id: 'TC-1', danger: true, allowDanger: true }] };
+
+test('관문: 재사용 트리가 허용된 결제 창이어도 보이는 창에 허용 안 된 결제 창이 있으면 막는다', async () => {
+  const f = fakeDevice(appDef, 'g8');
+  f.dev.inputGuard = qa.externalInputGuard(f.dev, async () => ({ plan: allowPlan, caseId: 'TC-1' }));
+  f.open('home', 'pay');
+  const seen = await h.dumpHierarchy(f.dev);
+  await f.dev.inputGuard('tap', { ...seen, capturedAt: Date.now() }); // Play 결제만이면 이 TC 에 허용
+  f.setOverlay('com.kakaopay.app');
+  await assert.rejects(f.dev.inputGuard('tap', { ...seen, capturedAt: Date.now() }), /결제 창\(com\.kakaopay\.app\)/);
+});
+
+test('paymentScreen: 포커스가 허용된 결제 창이어도 따로 본 허용 안 된 결제 창이 있으면 막는다', async () => {
+  const f = fakeDevice(appDef, 'g9');
+  f.open('home', 'pay');
+  const ctx = { plan: allowPlan, caseId: 'TC-1' };
+  assert.equal((await qa.paymentScreen(f.dev, ctx)).allowed, true);
+  const a = await qa.paymentScreen(f.dev, ctx, undefined, ['com.kakaopay.app']);
+  assert.equal(a.allowed, false);
+  assert.equal(a.pkg, 'com.kakaopay.app');
+});
