@@ -1,6 +1,6 @@
-import { app, ipcMain, nativeTheme, type BrowserWindow } from 'electron';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import * as dl from '@droidlens/core';
+import { host } from './host';
 
 /**
  * main 프로세스의 공용 도구. 기능별 IPC 파일(ipc/*.ts)과 index.ts 가 함께 쓴다.
@@ -17,20 +17,12 @@ export function resetAdb(): dl.Adb {
 }
 export const dev = (serial: string) => adbInstance.device(serial);
 
-// ---------- 창 · 렌더러로 보내기 ----------
-let win: BrowserWindow | null = null;
-export const getWindow = () => win;
-export const setWindow = (w: BrowserWindow | null) => {
-  win = w;
-};
-/** 화면이 뜨기 전 창 배경. renderer/src/tokens.css 의 --bg 와 같은 색 */
-export const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#0e0f12' : '#f4f5f7');
-
+// ---------- 렌더러로 보내기 ----------
 export const debug = process.env.DROIDLENS_DEBUG ? (...a: unknown[]) => console.log('[droidlens]', ...a) : () => undefined;
 export const send = (channel: string, payload: unknown) => {
   // 디버그가 꺼져 있을 때는 직렬화하지 않는다 (logcat 묶음·대화 이벤트마다 JSON.stringify 가 한 번씩 더 돌았다)
   if (process.env.DROIDLENS_DEBUG && channel !== 'mirror:packet') debug('send', channel, JSON.stringify(payload)?.slice(0, 200));
-  win?.webContents.send(channel, payload);
+  host().send(channel, payload);
 };
 
 // ---------- IPC 등록 ----------
@@ -38,7 +30,7 @@ export type Handle = <A extends unknown[], R>(channel: string, fn: (...args: A) 
 
 /** 핸들러 에러를 { error } 로 감싸 렌더러가 메시지를 보여줄 수 있게 한다 */
 export const handle: Handle = (channel, fn) => {
-  ipcMain.handle(channel, async (_e, ...args) => {
+  host().handle(channel, async (...args) => {
     try {
       return { ok: true, data: await fn(...(args as Parameters<typeof fn>)) };
     } catch (e) {
@@ -57,10 +49,9 @@ export const inOrder = <T>(fn: () => Promise<T>): Promise<T> => {
 };
 
 // ---------- 경로 ----------
-export const resourcePath = (...p: string[]) =>
-  app.isPackaged ? join(process.resourcesPath, ...p) : resolve(app.getAppPath(), '../..', ...p);
+export const resourcePath = (...p: string[]) => join(host().resourcesRoot(), ...p);
 export const mcpScript = () =>
-  app.isPackaged ? resourcePath('mcp', 'droidlens-mcp.mjs') : resourcePath('packages', 'mcp', 'dist', 'droidlens-mcp.mjs');
+  host().isPackaged() ? resourcePath('mcp', 'droidlens-mcp.mjs') : resourcePath('packages', 'mcp', 'dist', 'droidlens-mcp.mjs');
 export const agentsSrc = () => resourcePath('agents');
 
 // ---------- 설정 파일 (~/.droidlens/config.json) ----------

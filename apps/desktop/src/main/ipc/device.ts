@@ -20,7 +20,6 @@ export function register(handle: Handle): void {
     await import('node:fs/promises').then((fs) => dl.screenshot(dev(s)).then((b) => fs.writeFile(p, b)));
     return p;
   });
-  handle('hierarchy', (s: string) => dl.dumpHierarchy(dev(s)));
   handle('snapshot', async (s: string) => {
     const snap = await dl.captureSnapshot(dev(s));
     snap.screen.fragments = await dl.topFragments(dev(s)).catch(() => []);

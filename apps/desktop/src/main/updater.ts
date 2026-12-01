@@ -1,4 +1,3 @@
-import { app } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -9,6 +8,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { quoteShell as shq } from '@droidlens/core';
+import { host } from './host';
 import { buildFromDelta, parseBlockMap, planDelta, type BlockMap } from './delta';
 
 /**
@@ -51,7 +51,7 @@ export interface UpdateInfo {
 
 /** 개발용: DROIDLENS_FAKE_VERSION으로 현재 버전을 낮춰 업데이트 흐름을 시험한다 */
 export function currentVersion(): string {
-  return process.env.DROIDLENS_FAKE_VERSION ?? app.getVersion();
+  return process.env.DROIDLENS_FAKE_VERSION ?? host().version();
 }
 
 function newer(a: string, b: string): boolean {
@@ -125,9 +125,9 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
   const name = assetName(latest, arch);
   const a = rel.assets.find((x) => x.name === name);
   const sums = rel.assets.find((x) => x.name === 'SHA256SUMS');
-  let canInstall = app.isPackaged && !!a;
+  let canInstall = host().isPackaged() && !!a;
   let reason: string | undefined;
-  if (!app.isPackaged) reason = '개발 모드에서는 자동 설치를 하지 않습니다 (git pull 후 다시 빌드)';
+  if (!host().isPackaged()) reason = '개발 모드에서는 자동 설치를 하지 않습니다 (git pull 후 다시 빌드)';
   else if (!a) reason = `이 플랫폼용 파일(${name})이 릴리스에 없습니다`;
   else if (process.platform === 'linux' && !process.env.APPIMAGE) {
     canInstall = false;
@@ -207,16 +207,16 @@ async function expectedSum(info: UpdateInfo, name: string): Promise<string> {
 }
 
 /** 지난번에 받은 설치 파일과 그 조각 정보를 두는 곳 (macOS·Windows) */
-const deltaDir = () => join(app.getPath('userData'), 'update-cache');
+const deltaDir = () => join(host().path('userData'), 'update-cache');
 
 /** 조각을 재사용할 이전 파일. 없으면 undefined (전체 다운로드) */
 async function deltaBase(): Promise<{ file: string; map: BlockMap } | undefined> {
   if (process.platform === 'linux') {
     const file = process.env.APPIMAGE;
-    const name = assetName(app.getVersion(), 'x64');
+    const name = assetName(host().version(), 'x64');
     if (!file || !name) return undefined;
     // 지금 AppImage 의 조각 정보는 이 버전 릴리스에 있다 (부분 업데이트를 넣기 전 버전에는 없다)
-    const map = await fetchBuffer(`https://github.com/${REPO}/releases/download/v${app.getVersion()}/${name}.blockmap`).catch(() => undefined);
+    const map = await fetchBuffer(`https://github.com/${REPO}/releases/download/v${host().version()}/${name}.blockmap`).catch(() => undefined);
     return map ? { file, map: parseBlockMap(map) } : undefined;
   }
   const file = join(deltaDir(), 'base');
@@ -281,7 +281,7 @@ export async function installUpdate(info: UpdateInfo, onProgress: (p: number, ms
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     throw e;
   }
-  setTimeout(() => app.quit(), 300);
+  setTimeout(() => host().quit(), 300);
 }
 
 /** 내려받아 확인하고, 앱이 끝나면 교체할 설치 단계를 분리된 프로세스로 띄운다 */
@@ -313,7 +313,7 @@ async function prepareAndLaunch(
     const old = `${target}.old`;
     // 앱이 완전히 종료된 뒤 교체하고 다시 연다. 기존 앱을 못 옮기거나 복사에 실패해도 그 자리의 앱
     // (새 앱 또는 되돌린 기존 앱)을 마지막에 반드시 다시 열도록 set -e 를 쓰지 않는다
-    const log = join(app.getPath('home'), '.droidlens', 'update.log');
+    const log = join(host().path('home'), '.droidlens', 'update.log');
     await mkdir(dirname(log), { recursive: true });
     const script = `#!/bin/sh
 exec >>${shq(log)} 2>&1
@@ -369,5 +369,5 @@ function cleanEnv(): NodeJS.ProcessEnv {
 }
 
 export async function cleanupOldUpdates(): Promise<void> {
-  if (process.platform === 'darwin' && app.isPackaged) await rm(`${macBundle()}.old`, { recursive: true, force: true }).catch(() => undefined);
+  if (process.platform === 'darwin' && host().isPackaged()) await rm(`${macBundle()}.old`, { recursive: true, force: true }).catch(() => undefined);
 }

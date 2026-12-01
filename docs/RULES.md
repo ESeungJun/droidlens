@@ -27,6 +27,8 @@
 | 10 | QA 문서 글은 `<source>` 로 감싼 데이터로만 넘긴다 | 설계서 S8 | `packages/mcp/src/tools/qa.ts` | `packages/mcp/test/qa.test.mjs` | `qa_source_read` |
 | 11 | 기기가 둘 이상 연결돼 있으면 모든 기기에 걸리는 adb 명령(`forward --remove-all`·`reverse --remove-all`·`kill-server`)을 쓰지 않는다 | 실수 기록 2026-11-27 | `.claude/hooks/adb-guard.mjs` | `scripts/harness/tests/adb-guard.test.sh` | 저장소 `.claude/settings.json` 의 PreToolUse(Bash) 훅. 이 저장소의 Claude Code 작업(서브에이전트 포함)에 걸린다. 포워드는 `adb -s <기기> forward --remove tcp:<포트>` 로 하나씩 |
 | 12 | `gh pr merge` 로 머지 커밋을 만들면 제목(`--subject`)을 Conventional Commits 꼴로 정한다 | 실수 기록 2026-12-01 | `.claude/hooks/merge-subject-guard.mjs` | `scripts/harness/tests/merge-subject-guard.test.sh` | 저장소 `.claude/settings.json` 의 PreToolUse(Bash) 훅. `--squash`·`--rebase` 는 보지 않는다 |
+| 13 | 데스크톱 main 은 electron 을 직접 import 하지 않고 `Host` 만 쓴다(입구 `index.ts`·구현 `host-electron.ts` 만 예외) | 설계서 S9 | `scripts/harness/check-host.sh` | `scripts/harness/tests/check-host.test.sh` | #190. 새 OS 기능이 필요하면 `apps/desktop/src/main/host.ts` 에 더하고 각 껍데기에 구현 |
+| 14 | 채널 목록 `apps/desktop/src/shared/channels.ts` = main 의 `handle`·`send` 채널 | 설계서 S10 | `scripts/harness/check-host.sh` | `scripts/harness/tests/check-host.test.sh` | #190. 처음 돌렸을 때 화면이 안 부르는 처리기 `hierarchy` 를 찾아 지움 |
 
 ## 실수 기록
 

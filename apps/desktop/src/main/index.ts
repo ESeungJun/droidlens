@@ -1,11 +1,13 @@
-import { app, BrowserWindow, nativeTheme } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { existsSync } from 'node:fs';
 import { copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as dl from '@droidlens/core';
 import { stopChat } from './chat';
 import { stopQa } from './qa';
-import { debug, getWindow, handle, readConfig, resourcePath, setWindow, windowBackground } from './context';
+import { debug, handle, readConfig, resourcePath } from './context';
+import { isThemeSource, setHost } from './host';
+import { electronHost, mainWindow, setMainWindow, windowBackground } from './host-electron';
 import * as appIpc from './ipc/app';
 import * as chatIpc from './ipc/chat';
 import * as deviceIpc from './ipc/device';
@@ -24,7 +26,9 @@ import { checkForUpdate, cleanupOldUpdates, installUpdate } from './updater';
  * main 프로세스 입구: 창 만들기·수명 주기·IPC 등록·종료 정리.
  * 렌더러가 부르는 채널은 기능별로 ipc/*.ts 에 있다 (preload/index.ts 의 INVOKE 목록에도 넣어야 화면에서 부를 수 있다).
  * 공용 도구(handle·send·dev·adb·입력 순서·경로·설정 파일)는 context.ts.
+ * 처리기는 electron 을 직접 쓰지 않고 Host(host.ts)를 거친다. 이 파일과 host-electron.ts 만 Electron 을 안다 (#190).
  */
+setHost(electronHost);
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -43,7 +47,7 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   });
-  setWindow(win);
+  setMainWindow(win);
   // 개발용: DROIDLENS_OPEN="tab=network&pkg=com.example"로 시작 탭/앱 지정,
   // DROIDLENS_SNAPSHOT=<png 경로>면 로드 후 화면을 캡처해 저장하고 종료 (UI 자동 확인용)
   const hash = process.env.DROIDLENS_OPEN ?? '';
@@ -53,13 +57,13 @@ function createWindow(): void {
   if (snapshotPath) {
     win.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
-        const img = await getWindow()!.webContents.capturePage();
+        const img = await mainWindow()!.webContents.capturePage();
         await import('node:fs/promises').then((fs) => fs.writeFile(snapshotPath, img.toPNG()));
         app.quit();
       }, Number(process.env.DROIDLENS_SNAPSHOT_DELAY ?? 8000));
     });
   }
-  win.on('closed', () => setWindow(null));
+  win.on('closed', () => setMainWindow(null));
   // 앱 화면 밖으로의 이동·새 창을 막는다 (외부 링크는 openExternal IPC로만, https만 허용)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => {
@@ -84,7 +88,7 @@ async function installAgentApk(): Promise<void> {
 
 app.whenReady().then(async () => {
   const { theme } = await readConfig().catch(() => ({}) as Record<string, unknown>);
-  if (settingsIpc.isThemeSource(theme)) nativeTheme.themeSource = theme;
+  if (isThemeSource(theme)) electronHost.setTheme(theme);
   installAgentApk().catch(() => undefined);
   cleanupOldUpdates().catch(() => undefined);
   // 개발용 자가 테스트: DROIDLENS_FAKE_VERSION=0.0.1 DROIDLENS_UPDATE_SELFTEST=1 로 실행하면 확인 창 없이 최신 릴리스로 교체
