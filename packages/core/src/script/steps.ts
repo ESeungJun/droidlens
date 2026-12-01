@@ -23,6 +23,8 @@ export interface StepContext {
   defaultTimeout: number;
   /** 실행 시작 시각 (기기 시계). assert 의 네트워크·이벤트·크래시 기준 */
   since: number;
+  /** 결제 창 판정이 본 앞 창 기록 (assert paymentReturn, #180) */
+  fronts?: string[][];
   flow?: FlowCollector;
   signal?: AbortSignal;
   /** 단계가 만든 이미지를 기록 쪽에 넘기는 칸 */
@@ -196,7 +198,7 @@ const startup: Runner<'startup'> = async (arg, { dev, app, flow, signal }) => {
   return detail;
 };
 
-const assertStep: Runner<'assert'> = (a, { dev, app, since }) => evaluateAssertion(dev, app, a, { since });
+const assertStep: Runner<'assert'> = (a, { dev, app, since, fronts }) => evaluateAssertion(dev, app, a, { since, fronts });
 
 /**
  * 단계 종류 → 실행기. 적힌 순서가 고르는 순서다 (검증을 거치지 않은 단계 객체에 키가 여럿이어도 예전처럼 앞의 것을 고른다).

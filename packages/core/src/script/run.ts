@@ -1,3 +1,4 @@
+import { pushFront } from '../qa/payment.js';
 import { basename } from 'node:path';
 import { DeviceAdb } from '../adb.js';
 import { ensureAgent } from '../agent.js';
@@ -81,6 +82,8 @@ class ScriptRun {
   private readonly out: StepOutput = {};
   /** 이 실행이 켠 목 규칙. 끝나면(실패·중단 포함) 지워 다음 실행이나 수동 사용에 남지 않게 한다 */
   private readonly addedMocks: string[] = [];
+  /** 이 실행 동안 결제 창 판정이 본 앞 창 기록 (assert paymentReturn 이 쓴다, #180) */
+  private readonly fronts: string[][] = [];
 
   private constructor(
     private readonly dev: DeviceAdb,
@@ -219,9 +222,19 @@ class ScriptRun {
   /** 단계를 차례로 돌린다. 중단 신호나 (continueOnFail 이 아니면) 첫 실패에서 멈춘다 */
   async runSteps(): Promise<void> {
     const total = this.script.steps.length;
-    for (let i = 0; i < total; i++) {
-      if (this.opts.signal?.aborted) return this.stop(total - i);
-      if (!(await this.runOne(i, total))) return;
+    // 단계를 도는 동안만 앞 창 기록 훅을 건다 (원래 훅이 있으면 그것도 부른다)
+    const prev = this.dev.onFront;
+    this.dev.onFront = (pkgs) => {
+      pushFront(this.fronts, pkgs);
+      prev?.(pkgs);
+    };
+    try {
+      for (let i = 0; i < total; i++) {
+        if (this.opts.signal?.aborted) return this.stop(total - i);
+        if (!(await this.runOne(i, total))) return;
+      }
+    } finally {
+      this.dev.onFront = prev;
     }
   }
 
@@ -245,6 +258,7 @@ class ScriptRun {
       app,
       defaultTimeout: script.timeout ?? 5000,
       since: this.since,
+      fronts: this.fronts,
       flow,
       signal: opts.signal,
       out: this.out,

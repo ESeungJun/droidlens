@@ -40,6 +40,7 @@ export function describeAssertion(a: Assertion): string {
   if (a.event) parts.push(`이벤트 ${a.event} 기록`);
   if (a.perf) parts.push([a.perf.maxMemoryMb && `메모리 ${a.perf.maxMemoryMb}MB 이하`, a.perf.maxJankPercent !== undefined && `버벅임 ${a.perf.maxJankPercent}% 이하`].filter(Boolean).join(', '));
   if (a.noCrash) parts.push('크래시 없음');
+  if (a.paymentReturn) parts.push('결제 창에 다녀와 앱으로 돌아옴');
   return parts.join(' · ') || '검사';
 }
 

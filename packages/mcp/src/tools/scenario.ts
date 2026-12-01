@@ -69,6 +69,7 @@ const assertionSchema = z
     '검사 조건 (스크립트 assert와 같은 형식). 예: {"visible":{"text":"완료"}}, {"activity":"MainActivity"}, ' +
       '{"network":{"url":"/api/orders","method":"POST","status":201}}, {"pref":{"file":"settings","key":"onboarded","equals":true}}, ' +
       '{"db":{"db":"app.db","sql":"SELECT COUNT(*) FROM cart","equals":1}}, {"event":"purchase"}, {"noCrash":true}, ' +
+      '{"paymentReturn":true} (이 시나리오에서 결제 창에 다녀와 지금 앞 화면이 앱인지. 결제 창이 아직 보이면 실패), ' +
       '{"perf":{"maxMemoryMb":300,"maxJankPercent":10}}',
   );
 
@@ -143,6 +144,7 @@ export function register(server: McpServer): void {
       recorder.steps = [];
       recorder.mocks = new Map();
       recorder.actions = [];
+      recorder.fronts = [];
       recorder.tc = tc && tcCase ? { plan: tc.plan, case: tc.case, fingerprint: dl.dangerFingerprint(tcCase), ...(tc.run ? { run: tc.run } : {}) } : undefined;
       // 온디바이스 에이전트를 지금 띄워 둔다. 단계 도중에 처음 설치되면 Play 프로텍트 창이 앱을 가린 채 스크린샷에 찍힌다
       const agent = await dl.ensureAgent(dev).catch(() => undefined);
@@ -198,7 +200,7 @@ export function register(server: McpServer): void {
         // 결제 창: 허용 없으면 던지고, 허용되면 검사 근거(화면 글자) 대신 정리한 묶음을 남긴다 (#155)
         const ext = await externalRead(dev, (await dl.dumpHierarchy(dev)).root);
         try {
-          const evidence = await dl.evaluateAssertion(dev, app, parsed.assert, { since });
+          const evidence = await dl.evaluateAssertion(dev, app, parsed.assert, { since, fronts: recorder.fronts });
           finalStatus = 'pass';
           finalDetail = [detail, ext ?? evidence].filter(Boolean).join('\n');
           check.actual = ext ? '결제 창 (글자는 정리한 묶음으로만)' : evidence;

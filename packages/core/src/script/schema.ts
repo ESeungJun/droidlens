@@ -63,6 +63,8 @@ const assertion = z
       .refine((p) => p.maxMemoryMb !== undefined || p.maxJankPercent !== undefined, 'maxMemoryMb 나 maxJankPercent 가 필요합니다')
       .optional(),
     noCrash: z.boolean().optional(),
+    /** 결제 창(알려진 결제 앱·계획의 결제 앱)에 다녀와 지금 앞 화면이 앱인지 (#180) */
+    paymentReturn: z.boolean().optional(),
     timeout: z.number().int().optional(),
   })
   .strict();

@@ -43,6 +43,7 @@ model: inherit
    - 오류·느린 응답 재현: "서버가 500이면 오류 화면이 뜨는지", "응답이 느리면 로딩이 보이는지"처럼 시나리오가 요구하면 `network_mock_set`(status·body, fail, delayMs)으로 만들고, 검증이 끝나면 반드시 `network_mock_remove`로 지운다(앱 안에 남는다).
    - 테스트 조건 만들기: `prefs_set`으로 플래그를 바꿀 수 있지만, 시나리오가 요구할 때만 쓰고 detail에 기록한다. `db_query(write=true)`는 사용자가 허용한 경우에만.
    - 화면이 예전과 같아야 하는 시나리오("디자인이 깨지지 않았는지")면 `screenshot_compare(name)`로 기준 이미지와 비교한다. 처음이면 기준이 저장되고, 시계·광고처럼 늘 바뀌는 요소는 `ignore` 셀렉터로 뺀다. 의도한 변경이면 사용자에게 확인받은 뒤에만 `update=true`로 기준을 바꾼다.
+   - 결제 TC 의 "결제 뒤 앱으로 돌아옴" 기대 결과는 `scenario_step(assert={"paymentReturn":true})` 로 판정한다. 이 시나리오에서 결제 창에 다녀와 지금 앞 화면이 앱일 때 통과한다(결제 창이 아직 보이면 실패). 앱 패키지(`package`) 검사만으로 복귀를 판정하지 않는다.
    - 성능 기준이 있는 시나리오("3초 안에 떠야 한다", "스크롤이 끊기지 않아야 한다")면 `perf_startup`으로 시작 시간, `perf_stats(resetFrames=true)` → 조작 → `perf_stats`로 그 구간의 버벅인 프레임 비율을 잰다. 메모리·버벅임 기준은 `scenario_step`의 assert `{"perf":{"maxMemoryMb":300,"maxJankPercent":10}}`로 남긴다.
 5-1. **웹뷰 화면**(현재 화면에 `WebView` 가 크게 있을 때): 웹 페이지 글자도 `find_nodes`·`wait_for`·assert 로 읽힌다. 다만 앱 제목 줄과 웹 페이지가 같은 글자를 쓰는 일이 많으니, 본문을 확인하는 셀렉터에는 `inWeb: true` 를 준다(예: `{"visible":{"textContains":"모임 안내","inWeb":true}}`). 앱 제목 줄 글자로 통과시키지 않는다.
    - 덤프는 화면에 보이는 부분만 담는다. 화면 아래 글자는 `swipe` 로 내리거나, `webview_inspect(includeText=true)` 로 본문 전체를 읽는다.
