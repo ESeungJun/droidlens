@@ -51,6 +51,21 @@ check "14: 목록에 없는 이벤트를 보내면 실패" '! run >/dev/null'
 reset; ok_tree; put $D/main/qa.ts "const x = 1;\n"
 check "14: 목록의 이벤트를 아무도 안 보내면 실패" '! run >/dev/null'
 
+reset; ok_tree; put $D/main/ipc/files.ts "import { shell } from 'electron/main';\n"
+check "13: electron/main 같은 하위 경로 import 도 실패" '! run >/dev/null'
+
+reset; ok_tree; put $D/main/ipc/files.ts "import 'electron';\n"
+check "13: 부수효과 import 'electron' 도 실패" '! run >/dev/null'
+
+reset; ok_tree; put $D/main/ipc/extra.ts "handle(\"ghost\", async () => 1);\n"
+check "14: 큰따옴표로 쓴 처리기도 셈" '! run >/dev/null'
+
+reset; ok_tree; put $D/main/ipc/extra.ts "handle(\`ghost3\`, async () => 1);\n"
+check "14: 백틱으로 쓴 처리기도 셈" '! run >/dev/null'
+
+reset; ok_tree; put $D/main/ipc/sock.ts "ws.send('ping');\nproc.handle('x');\n"
+check "14: 다른 객체의 .send·.handle 은 채널로 세지 않음" 'run >/dev/null'
+
 reset; ok_tree; rm "$work/$D/shared/channels.ts"
 check "채널 목록 파일이 없으면 실패" '! run >/dev/null'
 
