@@ -77,3 +77,25 @@ test('미리보기 열 번호가 표 밖이면 거부한다', async () => {
   const t = a.tcTables[0];
   await assert.rejects(qa.previewQaTcTable(id, a.source.id, { sheet: t.sheet, headerRow: t.headerRow, map: { title: 99 } }), /표 밖/);
 });
+
+test('자동 가져오기(#184): 같은 TC 표의 새 판을 넣어도 겹치지 않고, 새 행만 더하고 바뀐 행은 그 자리에서 고친다', async () => {
+  const plan = await qa.createQaPlan({ name: '자동 새 판' });
+  const a = await qa.addQaSource(plan.id, put(`auto-v1-${plan.id}.csv`, csv(V1)));
+  assert.equal(a.tcImport?.cases, 3);
+  const before = await qa.loadQaPlan(plan.id);
+  const tc2 = before.cases.find((c) => c.notes?.includes('원본 번호: TC_002'));
+  await qa.updateQaCase(plan.id, tc2.id, { selected: true });
+  const b = await qa.addQaSource(plan.id, put(`auto-v2-${plan.id}.csv`, csv(V2)));
+  const after = await qa.loadQaPlan(plan.id);
+  assert.equal(after.cases.length, 4, after.cases.map((c) => `${c.id}:${c.title}`).join(' '));
+  assert.deepEqual([b.tcImport?.added, b.tcImport?.changed, b.tcImport?.same], [1, 1, 2]);
+  assert.equal(b.tcImport?.cases, 2, '반영한(새로·바뀜) 수');
+  const c2 = after.cases.find((c) => c.id === tc2.id);
+  assert.deepEqual(c2.expected, ['커뮤니티 웹 화면이 새 창으로 열린다'], '바뀐 행은 그 자리에서 고침');
+  assert.equal(c2.selected, true, '사람이 고른 것은 그대로');
+  assert.ok(after.cases.some((c) => c.notes?.includes('원본 번호: TC_004')));
+  // 같은 판을 다른 이름으로 또 넣어도 다시 넣지 않는다
+  const c = await qa.addQaSource(plan.id, put(`auto-v2-copy-${plan.id}.csv`, csv(V2) + '\n'));
+  assert.equal((await qa.loadQaPlan(plan.id)).cases.length, 4);
+  assert.deepEqual([c.tcImport?.cases, c.tcImport?.same], [0, 4], '전부 그대로면 반영 0, 그대로 4');
+});

@@ -358,3 +358,15 @@ test('확인을 물을 수 없으면: 파일은 넣지 않고, 허용은 QA 탭�
   assert.equal(r.isError, true);
   assert.ok(!/secret/.test(r.text));
 });
+
+test('qa: 같은 TC 표의 새 판을 넣으면 새 행만 더하고 그대로인 행 수를 알린다 (#184)', async () => {
+  const id = await newPlan(s, 'TC 표 새 판');
+  const v1 = 'TC ID,테스트 항목,테스트 절차,기대 결과\nA-1,정상 로그인,이메일 입력,홈이 보인다\nA-2,로그아웃,메뉴 누르기,로그인 화면\n';
+  assert.match((await s.call('qa_source_add', { plan: id, input: put('tc-v1.csv', v1) })).text, /TC 2개를 원문 그대로 가져왔습니다/);
+  const add = await s.call('qa_source_add', { plan: id, input: put('tc-v2.csv', v1 + 'A-3,탈퇴,설정 누르기,탈퇴 확인\n') });
+  assert.equal(add.isError, false, add.text);
+  assert.match(add.text, /새 TC 1개/);
+  assert.match(add.text, /그대로인 2개는 다시 넣지 않았습니다/);
+  const got = await s.call('qa_plan_get', { plan: id });
+  assert.equal((got.text.match(/정상 로그인/g) ?? []).length, 1, `겹치지 않는다: ${got.text.slice(0, 300)}`);
+});

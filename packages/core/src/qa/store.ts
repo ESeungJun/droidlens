@@ -316,6 +316,12 @@ export interface QaTcImport {
   warnings: string[];
   /** 가져오는 데 걸린 시간 (ms) */
   ms: number;
+  /** 새로 더한 TC 수 (#184: 자동 가져오기도 맞대어 합친다) */
+  added?: number;
+  /** 원본 번호가 같은 TC 를 그 자리에서 고친 수 */
+  changed?: number;
+  /** 이미 같은 내용이 있어 다시 넣지 않은 행 수 */
+  same?: number;
 }
 
 /** 표들에서 TC 표를 찾아 가져온다. 알아본 표가 없으면 열 고르기 후보를 돌려준다 */
@@ -410,14 +416,22 @@ async function addSource(id: string, input: string, deferTc: boolean): Promise<A
         deferTc,
       );
   }
+  // 자동 가져오기도 사람 가져오기처럼 계획의 TC 와 맞대어 합친다: 같은 표의 새 판을 넣어도 TC 가 겹치지 않는다 (#184)
+  let cases = plan.cases;
+  let tcImport = imported.tcImport;
+  if (tcImport) {
+    const m = mergeTcRows(plan, classifyTcImport(plan.cases, imported.cases));
+    cases = m.cases;
+    tcImport = { ...tcImport, cases: m.added + m.changed, added: m.added, changed: m.changed, same: m.same };
+  }
   const next = validatePlan({
     ...plan,
     sources: [...plan.sources, source],
-    cases: [...plan.cases, ...imported.cases],
+    cases,
     updatedAt: Date.now(),
   });
   await writeJson(planFile(id), next);
-  return { source, duplicate: false, warnings, textLength, tcImport: imported.tcImport, tcTables: imported.tcTables };
+  return { source, duplicate: false, warnings, textLength, tcImport, tcTables: imported.tcTables };
 }
 
 /** TC 표 가져오기 결과 (#153): cases 는 반영한(새로 더하거나 고친) TC 수 */
@@ -480,6 +494,32 @@ export function classifyTcImport(existing: QaCase[], incoming: QaCase[]): { c: Q
   });
 }
 
+/**
+ * 표에서 읽은 TC 를 계획에 합친다 (#153, #184): 그대로인 행은 다시 넣지 않고, 원본 번호가 같은데 내용이 바뀐 TC 는 그 자리에서
+ * 표의 칸만 고치고(선택은 그대로, 내용이 바뀌면 확인 필수 허용은 다시 받는다), 새 행만 이어 번호로 더한다.
+ * 사람 가져오기(importQaTcTable)와 자동 가져오기(addQaSource)가 같이 쓴다
+ */
+function mergeTcRows(plan: QaPlan, rows: ReturnType<typeof classifyTcImport>): { cases: QaCase[]; added: number; changed: number; same: number } {
+  const patch = new Map(rows.filter((x) => x.status === 'changed').map((x) => [x.target!.id, x.c]));
+  // 새 TC 번호는 더할 것만 이어서 다시 붙인다 (그대로·바뀜 행이 번호를 차지하지 않게)
+  const ids = plan.cases.map((c) => c.id);
+  const added = rows
+    .filter((x) => x.status === 'new')
+    .map(({ c }) => {
+      const nid = nextId(ids, 'TC-');
+      ids.push(nid);
+      return { ...c, id: nid };
+    });
+  const cases = plan.cases.map((c) => {
+    const n = patch.get(c.id);
+    if (!n) return c;
+    const content = { title: n.title, preconditions: n.preconditions, steps: n.steps, expected: n.expected, priority: n.priority, kind: n.kind, notes: n.notes, source: n.source };
+    const moved = caseContentHash({ ...c, ...content }) !== caseContentHash(c);
+    return { ...c, ...content, ...(moved ? { allowDanger: false } : {}) };
+  });
+  return { cases: [...cases, ...added], added: added.length, changed: patch.size, same: rows.length - added.length - patch.size };
+}
+
 /** 넣어 둔 문서 사본에서 고른 시트·열로 TC 를 읽는다 (미리보기·가져오기 공용) */
 async function readPickedTable(plan: QaPlan, sourceId: string, pick: { sheet: string; headerRow: number; map: TcColumnMap }) {
   const s = plan.sources.find((x) => x.id === sourceId);
@@ -536,34 +576,17 @@ export function importQaTcTable(
     const t0 = performance.now();
     const plan = await loadQaPlan(id);
     const { t, r, rows } = await readPickedTable(plan, sourceId, pick);
-    const patch = new Map(rows.filter((x) => x.status === 'changed').map((x) => [x.target!.id, x.c]));
-    // 새 TC 번호는 더할 것만 이어서 다시 붙인다 (그대로·바뀜 행이 번호를 차지하지 않게)
-    const ids = plan.cases.map((c) => c.id);
-    const added = rows
-      .filter((x) => x.status === 'new')
-      .map(({ c }) => {
-        const nid = nextId(ids, 'TC-');
-        ids.push(nid);
-        return { ...c, id: nid };
-      });
-    const cases = plan.cases.map((c) => {
-      const n = patch.get(c.id);
-      if (!n) return c;
-      const content = { title: n.title, preconditions: n.preconditions, steps: n.steps, expected: n.expected, priority: n.priority, kind: n.kind, notes: n.notes, source: n.source };
-      const moved = caseContentHash({ ...c, ...content }) !== caseContentHash(c);
-      return { ...c, ...content, ...(moved ? { allowDanger: false } : {}) };
-    });
-    const next = validatePlan({ ...plan, cases: [...cases, ...added], updatedAt: Date.now() });
+    const m = mergeTcRows(plan, rows);
+    const next = validatePlan({ ...plan, cases: m.cases, updatedAt: Date.now() });
     // 되돌리기(#154)용으로 가져오기 직전 계획을 한 단계 보관한다. 보관이 끝난 뒤에 바꾼다
     await writeJson(backupFile(id), { at: Date.now(), plan });
     await writeJson(planFile(id), next);
-    const changed = patch.size;
     return {
-      cases: added.length + changed,
-      added: added.length,
-      changed,
-      same: rows.length - added.length - changed,
-      sheets: [{ sheet: t.sheet, cases: added.length + changed, columns: pick.map }],
+      cases: m.added + m.changed,
+      added: m.added,
+      changed: m.changed,
+      same: m.same,
+      sheets: [{ sheet: t.sheet, cases: m.added + m.changed, columns: pick.map }],
       warnings: r.warnings,
       ms: Math.round(performance.now() - t0),
     };

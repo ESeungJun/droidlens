@@ -107,6 +107,20 @@ export function QaTab() {
     };
   }, [qa.tick]);
 
+  // 열린 계획이 바뀌면(문서 넣기·TC 가져오기·되돌리기·에이전트 저장) 왼쪽 계획 목록의 TC 수도 다시 읽는다 (#184)
+  const openedAt = view?.plan.updatedAt;
+  useEffect(() => {
+    if (openedAt === undefined) return;
+    let alive = true;
+    api
+      .qaPlans()
+      .then((p) => alive && setPlans(p))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [openedAt]);
+
   const reload = useCallback(
     async (id: string | null = sel) => {
       if (!id) return setView(null);
