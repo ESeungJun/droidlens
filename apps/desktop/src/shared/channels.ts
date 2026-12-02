@@ -5,7 +5,7 @@
  * 메인에 handle 을 추가하고 화면에서 쓰려면 여기에도 넣어야 한다 (빠뜨리면 '허용되지 않은 채널' 에러).
  * Electron preload 와 Tauri 껍데기가 같이 쓴다 (#190). 목록 = main/ipc 의 등록 처리기는 check-host.sh 가 본다(docs/RULES.md 14번)
  */
-export const INVOKE_CHANNELS: readonly string[] = [
+export const INVOKE_CHANNELS = [
   'adbStatus', 'agentStart', 'agentStatus', 'agentStop', 'analyzeLibraries', 'appInfo', 'appVersion', 'avds', 'avdStart', 'avdStop', 'baselineAccept',
   'bringToFront', 'chatConfirm', 'chatSend', 'chatStatus', 'chatStop', 'copy', 'crashes', 'currentScreen', 'deeplink', 'deviceInfo', 'devices',
   'explore', 'exploreStop', 'graphChecks', 'graphExport', 'graphGet', 'graphImage', 'graphImport', 'graphNavigate', 'graphRecord', 'graphRecordHere',
@@ -16,8 +16,15 @@ export const INVOKE_CHANNELS: readonly string[] = [
   'saveScreenshot', 'scenarioDelete', 'scenarioImage', 'scenarios', 'screenshot', 'screenshotPng', 'scriptDelete', 'scriptRead',
   'scriptRun', 'scriptsList', 'scriptStop', 'scriptWrite', 'sdk', 'sdkApps', 'setAdbPath', 'setClaudeConfigDir', 'setTheme', 'snapshot', 'stop', 'swipe', 'tap',
   'typeText', 'updateCheck', 'updateInstall',
-];
+] as const;
+export type InvokeChannel = (typeof INVOKE_CHANNELS)[number];
 /** 메인이 보내는 이벤트 채널 */
-export const EVENT_CHANNELS: readonly string[] = [
+export const EVENT_CHANNELS = [
   'chat:event', 'logcat', 'logcat:closed', 'mirror:closed', 'mirror:packet', 'mirror:session', 'progress', 'qa:event', 'script:progress', 'update:progress',
-];
+] as const;
+export type EventChannel = (typeof EVENT_CHANNELS)[number];
+
+const invokeSet: ReadonlySet<string> = new Set(INVOKE_CHANNELS);
+const eventSet: ReadonlySet<string> = new Set(EVENT_CHANNELS);
+export const isInvokeChannel = (c: unknown): c is InvokeChannel => typeof c === 'string' && invokeSet.has(c);
+export const isEventChannel = (c: unknown): c is EventChannel => typeof c === 'string' && eventSet.has(c);

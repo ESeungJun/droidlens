@@ -144,7 +144,7 @@ export function register(handle: Handle): void {
   });
   handle('qaRunPreview', async (id: string, runId: string, lang?: string) => {
     const { path } = await dl.writeQaRunExport(id, runId, 'html', langOf(lang));
-    host().openPreview(path);
+    await host().openPreview(path);
     return path;
   });
 }

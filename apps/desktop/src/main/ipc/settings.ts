@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import * as dl from '@droidlens/core';
 import { claudeAuthStatus, claudeConfigDir, claudeProcessEnv, resolveClaude } from '../claude';
 import { adb, agentsSrc, dev, mcpScript, readConfig, resetAdb, send, updateConfig, type Handle } from '../context';
-import { host, isThemeSource } from '../host';
+import { host, isExternalUrl, isThemeSource } from '../host';
 import { checkForUpdate, currentVersion, installUpdate, type UpdateInfo } from '../updater';
 
 /** 설정 탭: 앱 버전·업데이트·adb 경로·테마·Claude Code 연동(MCP·에이전트 설치)·온디바이스 에이전트·클립보드·외부 링크 */
@@ -69,7 +69,7 @@ export function register(handle: Handle): void {
   handle('setTheme', async (t: unknown) => {
     if (!isThemeSource(t)) throw new Error('잘못된 테마');
     if (host().theme() === t) return;
-    host().setTheme(t);
+    await host().setTheme(t);
     await updateConfig({ theme: t });
   });
   handle('integration', async () => {
@@ -126,7 +126,7 @@ export function register(handle: Handle): void {
   });
   handle('copy', async (t: string) => host().copyText(t));
   handle('openExternal', async (url: string) => {
-    if (/^https:\/\//.test(url)) await host().openExternal(url);
+    if (isExternalUrl(url)) await host().openExternal(url);
   });
 
   // 온디바이스 에이전트

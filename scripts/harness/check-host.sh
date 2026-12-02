@@ -28,7 +28,7 @@ list="$D/shared/channels.ts"
 if [ ! -f "$list" ]; then
   hit "$list 이 없음: 14 채널 목록 파일이 있어야 합니다"
 else
-  names() { sed -n "/$1/,/];/p" "$list" | grep -v '^[[:space:]]*//' | grep -oE "'[^']+'" | tr -d "'" | sort -u; }
+  names() { sed -n "/const $1[^=]*= \[/,/^\]/p" "$list" | grep -v '^[[:space:]]*//' | grep -oE "'[^']+'" | tr -d "'" | sort -u; }
   # 앞에 . 이 붙은 호출(ws.send 등 다른 객체)은 채널이 아니다
   used() { code_lines "(^|[^.[:alnum:]_])$1\([[:space:]]*['\"\`][A-Za-z0-9:_-]+['\"\`]" "$D/main" | grep -oE "(^|[^.[:alnum:]_])$1\([[:space:]]*['\"\`][A-Za-z0-9:_-]+['\"\`]" | sed -E "s/^.*$1\([[:space:]]*['\"\`]//;s/['\"\`]$//" | sort -u; }
   cmp_set() { # <종류> <목록> <코드>
