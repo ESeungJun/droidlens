@@ -118,15 +118,45 @@ test('PowerShell 작은따옴표 글은 모양이 다른 작은따옴표(‘ ’
   assert.equal(U.psq("a'b‘c‚d‛e"), "'a''b‘‘c‚‚d‛‛e'");
 });
 
-test('mac 업데이트 서명 판정: 지금 앱과 같은 팀이 서명한 올바른 번들만 설치한다', () => {
+test('mac 업데이트 서명 판정: 지금 앱과 같은 팀의 Apple Developer ID 서명만 설치한다', () => {
   assert.equal(U.parseTeamId('Executable=/A\nAuthority=Developer ID Application: X (CCX6HUC3AC)\nTeamIdentifier=CCX6HUC3AC\n'), 'CCX6HUC3AC');
   assert.equal(U.parseTeamId('Signature=adhoc\nTeamIdentifier=not set\n'), undefined);
   assert.equal(U.parseTeamId('code object is not signed at all'), undefined);
-  assert.equal(U.signatureProblem({ current: 'T1', next: 'T1', nextValid: true }), undefined);
-  assert.match(U.signatureProblem({ current: undefined, next: 'T1', nextValid: true }), /지금 앱에 개발자 서명이 없어/);
-  assert.match(U.signatureProblem({ current: 'T1', next: 'T1', nextValid: false }), /서명이 올바르지 않/);
-  assert.match(U.signatureProblem({ current: 'T1', next: 'T2', nextValid: true }), /서명자\(T2\)가 지금 앱\(T1\)과 다릅니다/);
-  assert.match(U.signatureProblem({ current: 'T1', next: undefined, nextValid: true }), /서명자\(없음\)/);
+  const ok = { current: 'T1', currentValid: true, next: 'T1', nextValid: true };
+  assert.equal(U.signatureProblem(ok), undefined);
+  assert.match(U.signatureProblem({ ...ok, current: undefined }), /Developer ID 로 서명되지 않아/);
+  // 지금 앱의 TeamIdentifier 가 있어도 Apple 이 발급한 Developer ID 체인이 아니면(직접 만든 인증서) 기준으로 쓰지 않는다
+  assert.match(U.signatureProblem({ ...ok, currentValid: false }), /Developer ID 로 서명되지 않아/);
+  // 직접 만든 인증서에 같은 OU 를 적어 서명한 번들: TeamIdentifier 는 같아도 Apple 기준 확인에 실패한다
+  assert.match(U.signatureProblem({ ...ok, nextValid: false }), /Apple 이 발급한/);
+  assert.match(U.signatureProblem({ ...ok, next: 'T2' }), /서명자\(T2\)가 지금 앱\(T1\)과 다릅니다/);
+});
+
+test('mac 서명 확인은 Apple 을 기준으로 한 Developer ID 요구 조건과 함께 돌린다(OU 위조를 막는다)', () => {
+  const args = U.macVerifyArgs('/t/DroidLens.app', 'CCX6HUC3AC');
+  assert.deepEqual(args.slice(0, 4), ['--verify', '--deep', '--strict', '-R']);
+  assert.equal(args.at(-1), '/t/DroidLens.app');
+  const req = args[4];
+  assert.match(req, /^=anchor apple generic and /);
+  assert.match(req, /certificate leaf\[subject\.OU\] = "CCX6HUC3AC"/);
+  // Developer ID 중간 인증서와 Developer ID Application 잎 인증서 표시(Apple 만 넣을 수 있음)
+  assert.match(req, /certificate 1\[field\.1\.2\.840\.113635\.100\.6\.2\.6\] exists/);
+  assert.match(req, /certificate leaf\[field\.1\.2\.840\.113635\.100\.6\.1\.13\] exists/);
+  // 팀 id 는 요구 조건 글에 들어가므로 형식이 다르면 거절한다
+  for (const bad of ['', 'abc', 'CCX6HUC3AC" or true', 'CCX6HUC3A']) assert.throws(() => U.macVerifyArgs('/a', bad), /팀 id/);
+});
+
+test('mac 실측: 임시(ad-hoc)로 다시 서명한 번들은 Developer ID 요구 조건을 통과하지 못한다', { skip: process.platform !== 'darwin' }, async () => {
+  const { execFileSync, spawnSync } = await import('node:child_process');
+  const { mkdirSync, copyFileSync, rmSync } = await import('node:fs');
+  const dir = here + '../dist-test/sig';
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const bin = dir + '/true';
+  copyFileSync('/usr/bin/true', bin);
+  execFileSync('codesign', ['-f', '-s', '-', bin], { stdio: 'ignore' });
+  const r = spawnSync('codesign', U.macVerifyArgs(bin, 'CCX6HUC3AC'), { encoding: 'utf8' });
+  assert.notEqual(r.status, 0, r.stderr);
 });
 
 test('MCP 다시 등록: 임시 위치(App Translocation·DMG)에서 실행 중이면 하지 않는다', () => {

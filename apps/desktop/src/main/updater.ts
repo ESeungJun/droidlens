@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { quoteShell as shq } from '@droidlens/core';
 import { host } from './host';
 import { buildFromDelta, parseBlockMap, planDelta, type BlockMap } from './delta';
-import { macBundleOf, macSwapScript, parseTeamId, signatureProblem, winInstall } from './update-steps';
+import { macBundleOf, macSwapScript, macVerifyArgs, parseTeamId, signatureProblem, winInstall } from './update-steps';
 
 /**
  * GitHub Releases 기반 자체 업데이트.
@@ -89,7 +89,7 @@ function macBundle(): string {
 /** 앱 교체 전에 끝나기를 기다릴 프로세스: 앱(Electron 은 지금 프로세스, Tauri 는 Rust 껍데기)과 지금 프로세스(Tauri 는 sidecar) */
 const appPids = () => [host().appPid(), process.pid];
 
-/** 앱 번들에 서명한 팀 id. 서명이 없거나 임시 서명이면 undefined (codesign -dv 는 결과를 stderr 로 낸다) */
+/** 앱 번들에 서명한 팀 id(codesign -dv 가 보여 주는 값, 꾸밀 수 있다). 서명이 없거나 임시 서명이면 undefined. 결과는 stderr 로 나온다 */
 async function teamOf(app: string): Promise<string | undefined> {
   try {
     const { stderr } = await run('codesign', ['-dv', app]);
@@ -99,7 +99,17 @@ async function teamOf(app: string): Promise<string | undefined> {
   }
 }
 
-/** 교체할 앱 파일(번들)과 그 폴더에 쓸 수 있는지. Windows 는 설치 프로그램이 권한을 따로 다루므로 보지 않는다 */
+/** 번들이 그 팀의 Apple Developer ID 로 올바르게 서명됐는지(update-steps.ts macVerifyArgs) */
+async function devIdValid(app: string, team: string | undefined): Promise<boolean> {
+  if (!team) return false;
+  try {
+    await run('codesign', macVerifyArgs(app, team));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function installTargetWritable(): Promise<boolean> {
   if (process.platform === 'darwin') {
     const target = macBundle();
@@ -152,10 +162,10 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
     // 다운로드 폴더에서 바로 연 앱은 macOS 가 읽기 전용 임시 위치(App Translocation)에서 실행하므로 교체할 수 없다
     canInstall = false;
     reason = '앱이 macOS 임시 위치에서 실행 중이라 자동 업데이트를 할 수 없습니다. DroidLens 를 응용 프로그램 폴더로 옮긴 뒤 다시 여세요';
-  } else if (process.platform === 'darwin' && !(await teamOf(macBundle()))) {
-    // 받은 앱은 지금 앱과 같은 팀 서명인지로 확인한다. 지금 앱에 서명이 없으면 견줄 기준이 없다(update-steps.ts signatureProblem)
+  } else if (process.platform === 'darwin' && !(await devIdValid(macBundle(), await teamOf(macBundle())))) {
+    // 받은 앱은 지금 앱과 같은 팀의 Apple Developer ID 서명인지로 확인한다. 지금 앱이 그런 서명이 아니면 견줄 기준이 없다
     canInstall = false;
-    reason = signatureProblem({ nextValid: false });
+    reason = signatureProblem({ currentValid: false, nextValid: false });
   } else if (!(await installTargetWritable())) {
     canInstall = false;
     reason = '앱이 있는 폴더에 쓸 권한이 없어 자동 업데이트를 할 수 없습니다';
@@ -331,12 +341,15 @@ async function prepareAndLaunch(
     const unpacked = join(dir, 'unpacked');
     await run('ditto', ['-x', '-k', file, unpacked]);
     const newApp = join(unpacked, 'DroidLens.app');
-    // 체크섬은 같은 릴리스의 SHA256SUMS 와만 견주므로, 서명이 올바르고 지금 앱과 같은 팀인지 한 번 더 본다
-    const nextValid = await run('codesign', ['--verify', '--deep', '--strict', newApp]).then(
-      () => true,
-      () => false,
-    );
-    const problem = signatureProblem({ current: await teamOf(macBundle()), next: await teamOf(newApp), nextValid });
+    // 체크섬은 같은 릴리스의 SHA256SUMS 와만 견주므로, 지금 앱과 같은 팀의 Apple Developer ID 서명인지 한 번 더 본다
+    // TeamIdentifier 는 꾸밀 수 있어 Apple 루트·Developer ID 표시까지 요구 조건(-R)으로 확인한다
+    const current = await teamOf(macBundle());
+    const problem = signatureProblem({
+      current,
+      currentValid: await devIdValid(macBundle(), current),
+      next: await teamOf(newApp),
+      nextValid: await devIdValid(newApp, current),
+    });
     if (problem) throw new Error(problem);
     const log = join(host().path('home'), '.droidlens', 'update.log');
     await mkdir(dirname(log), { recursive: true });

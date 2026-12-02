@@ -55,15 +55,40 @@ export function parseTeamId(dv: string): string | undefined {
   return v && v !== 'not set' ? v : undefined;
 }
 
+/** Apple 이 정한 팀 id 형식(영문 대문자·숫자 10자). 요구 조건 글에 들어가므로 다른 글자는 받지 않는다 */
+const TEAM_ID = /^[A-Z0-9]{10}$/;
+
+/**
+ * 그 팀의 Apple Developer ID Application 인증서로 서명했다는 요구 조건 (#190 4단계).
+ * `codesign --verify` 만으로는 서명이 Apple 이 발급한 인증서로 이어지는지 보지 않고, `codesign -dv` 의 TeamIdentifier 는
+ * 직접 만든 인증서의 OU 로 꾸밀 수 있다. 그래서 Apple 루트(anchor apple generic), Developer ID 중간 인증서 표시(6.2.6),
+ * Developer ID Application 잎 인증서 표시(6.1.13)를 함께 요구한다. 이 표시들은 Apple 만 넣을 수 있다
+ */
+export function developerIdRequirement(team: string): string {
+  if (!TEAM_ID.test(team)) throw new Error(`팀 id 형식이 아닙니다: ${team}`);
+  return (
+    `anchor apple generic and certificate leaf[subject.OU] = "${team}" and ` +
+    'certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+  );
+}
+
+/** 번들이 그 팀의 Developer ID 로 올바르게 서명됐는지 보는 codesign 인자 (종료 코드 0 이면 통과) */
+export function macVerifyArgs(app: string, team: string): string[] {
+  return ['--verify', '--deep', '--strict', '-R', `=${developerIdRequirement(team)}`, app];
+}
+
 /**
  * 받은 mac 번들을 설치해도 되는지. 막을 이유가 있으면 그 글 (#190 4단계).
  * 체크섬은 같은 릴리스의 SHA256SUMS 와만 견주므로, 릴리스 파일을 바꿀 수 있는 사람은 체크섬도 바꿀 수 있다.
- * 그래서 지금 앱과 같은 팀(Developer ID)이 서명한 올바른 번들만 받는다. 지금 앱에 서명이 없으면(개발·시험 빌드) 견줄 기준이 없어 설치하지 않는다
+ * 그래서 지금 앱과 같은 팀의 Apple Developer ID 로 서명한 번들만 받는다(macVerifyArgs).
+ * 지금 앱이 그런 서명이 아니면(개발·시험 빌드, 임시 서명) 견줄 기준이 없어 설치하지 않는다
+ * - currentValid: 지금 앱이 자기 팀(current)의 Developer ID 요구 조건을 만족하는지
+ * - nextValid: 받은 번들이 지금 앱 팀의 Developer ID 요구 조건을 만족하는지
  */
-export function signatureProblem(o: { current?: string; next?: string; nextValid: boolean }): string | undefined {
-  if (!o.current) return '지금 앱에 개발자 서명이 없어 자동 설치를 하지 않습니다(개발·시험 빌드). 릴리스 페이지에서 받아 설치하세요';
-  if (!o.nextValid) return '받은 앱의 서명이 올바르지 않습니다. 설치하지 않습니다';
+export function signatureProblem(o: { current?: string; currentValid: boolean; next?: string; nextValid: boolean }): string | undefined {
+  if (!o.current || !o.currentValid) return '지금 앱이 Apple Developer ID 로 서명되지 않아 자동 설치를 하지 않습니다(개발·시험 빌드). 릴리스 페이지에서 받아 설치하세요';
   if (o.next !== o.current) return `받은 앱의 서명자(${o.next ?? '없음'})가 지금 앱(${o.current})과 다릅니다. 설치하지 않습니다`;
+  if (!o.nextValid) return '받은 앱이 Apple 이 발급한 같은 팀의 Developer ID 서명이 아닙니다. 설치하지 않습니다';
   return undefined;
 }
 
