@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type UpdateInfo } from './api';
 import { useT } from './i18n';
 
+/** 시작할 때 확인이 실패하면 다시 해 보는 간격 */
+const STARTUP_RETRY_MS = [60_000, 5 * 60_000];
+
 /** 업데이트 확인·설치 상태 (시작 시 + 6시간마다 확인) */
 export function useUpdater() {
   const t = useT();
@@ -10,22 +13,35 @@ export function useUpdater() {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ p: number; message: string } | null>(null);
 
-  const check = useCallback(async () => {
+  const check = useCallback(async (): Promise<boolean> => {
     setChecking(true);
     setError(null);
     try {
       setInfo(await api.updateCheck());
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setChecking(false);
     }
   }, []);
 
   useEffect(() => {
-    check();
+    // 시작할 때 확인이 실패하면(네트워크가 아직 안 붙은 경우 등) 1분, 5분 뒤 두 번까지 다시 해 본다
+    const retries: ReturnType<typeof setTimeout>[] = [];
+    let alive = true;
+    const first = async (left: number[]) => {
+      if ((await check()) || !alive || !left.length) return;
+      retries.push(setTimeout(() => void first(left.slice(1)), left[0]));
+    };
+    void first(STARTUP_RETRY_MS);
     const t = setInterval(check, 6 * 3600_000);
-    return () => clearInterval(t);
+    return () => {
+      alive = false;
+      retries.forEach(clearTimeout);
+      clearInterval(t);
+    };
   }, [check]);
 
   useEffect(() => api.onUpdateProgress(setProgress), []);
@@ -57,17 +73,14 @@ export function useUpdater() {
 export function FarewellBanner({ u }: { u: ReturnType<typeof useUpdater> }) {
   const t = useT();
   const [closed, setClosed] = useState(false);
-  const [platform, setPlatform] = useState<string>();
-  const url = u.info?.farewell?.url;
-  useEffect(() => {
-    if (url) api.platform().then((p) => setPlatform(p.platform), () => undefined);
-  }, [url]);
-  if (!url || closed) return null;
+  const farewell = u.info?.farewell;
+  if (!farewell || closed) return null;
+  const url = farewell.url;
   return (
     <div className="farewell" role="status">
       <strong>{t('새 DroidLens 를 내려받아 주세요')}</strong>
       <span>{t('이 앱은 더 이상 업데이트되지 않아요. 새 앱({version})을 내려받아 설치해 주세요.', { version: u.info?.latest ?? '' })}</span>
-      {platform === 'win32' ? (
+      {farewell.os === 'win' ? (
         <>
           <span>{t('새 앱은 다른 폴더에 설치돼요. 설치한 뒤 옛 앱은 지워 주세요.')}</span>
           <span className="mono faint">{t('옛 앱: {path}', { path: '%LOCALAPPDATA%\\Programs\\droidlens' })}</span>

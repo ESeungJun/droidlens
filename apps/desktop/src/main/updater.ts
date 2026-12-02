@@ -49,7 +49,7 @@ export interface UpdateInfo {
   canInstall: boolean;
   reason?: string;
   /** 마지막 Electron 안내판: 상한보다 높은 릴리스(Tauri 앱)가 있으면 내려받을 페이지 (#190 5단계) */
-  farewell?: { url: string };
+  farewell?: { url: string; os: 'win' | 'mac' };
 }
 
 /** 개발용: DROIDLENS_FAKE_VERSION으로 현재 버전을 낮춰 업데이트 흐름을 시험한다 */
@@ -167,7 +167,7 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
     reason = '앱이 있는 폴더에 쓸 권한이 없어 자동 업데이트를 할 수 없습니다';
   }
   // 마지막 Electron 안내판(#190 5단계): 상한을 넘는 릴리스는 설치하지 않고 띠로 안내한다. Windows 는 이 버전부터 자동 설치를 끈다
-  const plan = farewellPlan({ shell: process.env.DROIDLENS_SHELL === 'tauri' ? 'tauri' : 'electron', platform: process.platform, latest, url: rel.html_url });
+  const plan = farewellPlan({ shell: host().kind, platform: process.platform, current, latest });
   if (plan.block) {
     canInstall = false;
     reason = plan.block;
