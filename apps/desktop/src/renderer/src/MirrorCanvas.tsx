@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { api } from './api';
+import { closeDecoder } from './decoder';
 import { useT } from './i18n';
 
 /**
@@ -59,7 +60,7 @@ export const MirrorCanvas = forwardRef<
     }, 1000);
 
     const newDecoder = () => {
-      decoder?.close();
+      closeDecoder(decoder);
       decoder = new VideoDecoder({
         output: (frame) => {
           const c = canvasRef.current;
@@ -139,7 +140,7 @@ export const MirrorCanvas = forwardRef<
       offPacket();
       offClosed();
       api.mirrorStop(id).catch(() => undefined);
-      decoder?.close();
+      closeDecoder(decoder);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serial, maxSize]);
