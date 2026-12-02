@@ -3,16 +3,18 @@
 //   dist-res/agent/droidlens-agent.apk    ← android/agent 릴리스 빌드
 //   dist-res/scrcpy/{scrcpy-server,NOTICE.txt,VERSION} ← vendor/scrcpy
 //   dist-res/agents/*.md                  ← agents
-//   dist-bin/node(.exe)                   ← 공식 Node 실행 파일. DROIDLENS_NODE_BIN, 없으면 vendor/node/<대상>(scripts/fetch-node.mjs 가 SHA256 확인),
-//                                            그것도 없고 지금 기기용이면 지금 node
+//   dist-bin/node(.exe)                   ← 공식 Node 실행 파일 vendor/node/<대상>(scripts/fetch-node.mjs 가 SHA256 확인, 버전이 고정과 같아야 함).
+//                                            개발 묶기(--target 없음)만 DROIDLENS_NODE_BIN·지금 node 를 받는다(node-pick.mjs)
 //   dist-res/licenses/node-LICENSE.txt    ← 묶은 Node 의 라이선스
-// --target <darwin-arm64|darwin-x64|win-x64|win-arm64>: 묶을 대상(없으면 지금 기기). 다른 칩용으로 묶을 때(CI 의 mac x64 등) 쓴다
+// --target <darwin-arm64|darwin-x64|win-x64|win-arm64>: 묶을 대상(없으면 지금 기기). 출시 빌드(CI)는 늘 준다.
+//   주면 출시 빌드로 보고 고정 버전 node·라이선스가 없으면 실패한다
 // --stub: 자원 없이 빈 자리만 만든다(cargo clippy·test 처럼 묶지 않는 빌드용)
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hostTarget, nodeArchive } from '../../../scripts/fetch-node.mjs';
+import { hostTarget, nodeArchive, NODE_VERSION } from '../../../scripts/fetch-node.mjs';
+import { chooseNode, licenseProblem } from './node-pick.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, '..');
@@ -22,6 +24,7 @@ const bin = join(app, 'dist-bin');
 const stub = process.argv.includes('--stub');
 const ti = process.argv.indexOf('--target');
 const target = ti > 0 ? process.argv[ti + 1] : hostTarget();
+const release = ti > 0;
 
 rmSync(res, { recursive: true, force: true });
 rmSync(bin, { recursive: true, force: true });
@@ -62,11 +65,31 @@ if (!target) {
 const archive = nodeArchive(target);
 const vendored = join(root, 'vendor/node', target, archive.out);
 const native = target === hostTarget();
-// 공식 바이너리(fetch-node.mjs 가 SHA256 확인)를 먼저 쓴다. 지금 기기용일 때만 개발 편의로 지금 node 를 받는다
-const node = process.env.DROIDLENS_NODE_BIN || (existsSync(vendored) ? vendored : native ? process.execPath : vendored);
+const versionFile = join(root, 'vendor/node', target, 'VERSION');
+let node;
+try {
+  node = chooseNode({
+    release,
+    envBin: process.env.DROIDLENS_NODE_BIN || undefined,
+    vendored,
+    vendoredExists: existsSync(vendored),
+    vendoredVersion: existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : undefined,
+    want: NODE_VERSION,
+    native,
+    execPath: process.execPath,
+  });
+} catch (e) {
+  console.error(`${e.message} (대상 ${target})`);
+  process.exit(1);
+}
 const nodeOut = join(bin, archive.out);
 copy(node, nodeOut);
 const license = join(root, 'vendor/node', target, 'LICENSE');
+const noLicense = licenseProblem({ release, exists: existsSync(license) });
+if (noLicense) {
+  console.error(`${noLicense}: ${license}`);
+  process.exit(1);
+}
 if (existsSync(license)) copyFileSync(license, join(res, 'licenses/node-LICENSE.txt'));
 else console.warn(`Node 라이선스가 없어 건너뜀(node scripts/fetch-node.mjs ${target} 로 받아 주세요): ${license}`);
 if (missing.length) {

@@ -45,6 +45,14 @@ export function verifySha256(buf, target) {
   return actual;
 }
 
+/**
+ * 압축을 풀 tar. Windows 는 시스템 tar(bsdtar)를 직접 쓴다.
+ * PATH 에서 Git 의 GNU tar 가 먼저 잡히면 zip 을 못 풀고 `D:\…` 를 원격 주소로 읽는다
+ */
+export function tarBin(platform = process.platform, env = process.env) {
+  return platform === 'win32' ? `${env.SystemRoot ?? 'C:\\Windows'}\\System32\\tar.exe` : 'tar';
+}
+
 async function main() {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const target = process.argv[2] ?? hostTarget();
@@ -66,7 +74,7 @@ async function main() {
   try {
     const archive = join(work, a.file);
     writeFileSync(archive, buf);
-    execFileSync('tar', ['-xf', archive, '-C', work, a.member, a.license], { stdio: 'inherit' });
+    execFileSync(tarBin(), ['-xf', archive, '-C', work, a.member, a.license], { stdio: 'inherit' });
     rmSync(outDir, { recursive: true, force: true });
     mkdirSync(outDir, { recursive: true });
     copyFileSync(join(work, a.member), out);

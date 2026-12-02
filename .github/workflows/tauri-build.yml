@@ -7,6 +7,7 @@ on:
     paths:
       - 'apps/desktop-tauri/**'
       - 'apps/desktop/src/**'
+      - 'packages/**'
       - 'scripts/fetch-node.mjs'
       - '.github/workflows/tauri-build.yml'
   workflow_dispatch:
@@ -15,6 +16,11 @@ on:
 # PR 코드가 도는 작업이라 저장소는 읽기만 한다. 서명 Secrets 는 넘기지 않는다
 permissions:
   contents: read
+
+# 같은 PR 에 새로 push 하면 이전 묶기(mac 2·Windows 2)는 끊는다
+concurrency:
+  group: tauri-build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   bundle:
@@ -52,6 +58,12 @@ jobs:
       - run: node scripts/fetch-node.mjs ${{ matrix.node }}
       - run: pnpm --filter @droidlens/desktop-tauri build:sidecar
       - run: node apps/desktop-tauri/scripts/prepare-resources.mjs --target ${{ matrix.node }}
+      # Windows 전용 Rust 코드(CREATE_NO_WINDOW 등)는 ci.yml(mac)의 clippy 를 거치지 않으므로 여기서 본다
+      - name: clippy (Windows)
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop-tauri/src-tauri
+        shell: bash
+        run: rustup component add clippy && cargo clippy --target ${{ matrix.triple }} --all-targets --all-features -- -D warnings
       - name: tauri build
         working-directory: apps/desktop-tauri/src-tauri
         shell: bash

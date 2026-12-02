@@ -14,6 +14,8 @@ const c = spawn(node, ['--disable-sigusr1', script], {
   env: { ...process.env, DROIDLENS_HOME: home, DROIDLENS_USERDATA: home, DROIDLENS_PACKAGED: '0', DROIDLENS_SHELL: 'tauri', DROIDLENS_VERSION: '0.0.0' },
   stdio: ['pipe', 'pipe', 'inherit'],
 });
+/** ready 뒤 끝나기를 기다리는 시간. 시험은 DROIDLENS_SMOKE_EXIT_MS 로 줄인다 */
+const EXIT_MS = Number(process.env.DROIDLENS_SMOKE_EXIT_MS) || 10_000;
 let buf = Buffer.alloc(0);
 const fail = (why) => {
   console.error(`sidecar 확인 실패: ${why}`);
@@ -34,5 +36,10 @@ c.stdout.on('data', (d) => {
   c.removeAllListeners('exit');
   console.log(`sidecar ready (화면 호출 채널 ${m.channels.length}개, ${process.platform}-${process.arch}, node ${node})`);
   c.stdin.end(); // 껍데기가 죽은 것처럼 stdin 을 닫으면 sidecar 가 스스로 정리하고 끝난다
-  c.on('exit', () => process.exit(0));
+  // 끝나지 않으면 작업 시간 제한(45분)까지 멈춰 있지 않게 짧게 끊는다
+  const exitTimer = setTimeout(() => fail(`ready 뒤 stdin 을 닫았는데 ${EXIT_MS / 1000}초 안에 끝나지 않았습니다`), EXIT_MS);
+  c.on('exit', () => {
+    clearTimeout(exitTimer);
+    process.exit(0);
+  });
 });
