@@ -67,9 +67,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           setSettingState(t);
           store(t);
         }
+        setSynced(true);
       })
-      .catch(() => undefined)
-      .finally(() => setSynced(true));
+      // 못 받았으면 main 에 아무것도 보내지 않는다(설정 파일의 테마를 'system' 으로 덮어쓰지 않게). 사용자가 고르면 그때 보낸다
+      .catch(() => undefined);
   }, [synced]);
 
   // 시작할 때도 보내서 main 에 저장된 값과 맞춘다 (같으면 main 이 아무것도 하지 않음)
