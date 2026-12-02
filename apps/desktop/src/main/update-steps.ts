@@ -112,3 +112,36 @@ export function winInstall(o: { shell: ShellKind; file: string; pids: number[]; 
     `if (-not $p -or $p.ExitCode -ne 0) { Start-Process -FilePath ${psq(o.relaunch)} }`;
   return { cmd: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command] };
 }
+
+/** 버전 a 가 b 보다 새것인지 (앞의 v 는 무시, 세 자리까지 숫자로 견준다) */
+export function newer(a: string, b: string): boolean {
+  const pa = a.replace(/^v/, '').split('.').map(Number);
+  const pb = b.replace(/^v/, '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+  }
+  return false;
+}
+
+/**
+ * 마지막 Electron 안내판 버전 (#190 5단계). 이 버전보다 높은 릴리스는 Tauri 앱이라 Electron 업데이터로 설치하지 않고,
+ * 새 앱을 내려받으라는 띠를 띄운다. 6단계에서 Electron 을 지우면 이 장치도 함께 지운다
+ */
+export const FAREWELL_CAP = '0.17.0';
+export const FAREWELL_FALLBACK_URL = 'https://github.com/ESeungJun/droidlens/releases/latest';
+const RELEASE_PAGE = /^https:\/\/github\.com\/ESeungJun\/droidlens\/releases\/[A-Za-z0-9._/-]+$/;
+
+export const FAREWELL_BLOCK = '새 DroidLens 는 내려받아 설치해 주세요';
+export const WIN_SELF_UPDATE_OFF = 'Windows 는 이 버전부터 자동 설치를 하지 않아요. 새 DroidLens 를 내려받아 주세요';
+
+/** Electron 껍데기에서 띠를 띄울지, 자동 설치를 막을지. Tauri 껍데기는 해당 없음 */
+export function farewellPlan(o: { shell: ShellKind; platform: string; latest: string; url: string; cap?: string }): {
+  banner?: { url: string };
+  block?: string;
+} {
+  if (o.shell !== 'electron') return {};
+  const beyond = newer(o.latest, o.cap ?? FAREWELL_CAP);
+  const banner = beyond ? { url: RELEASE_PAGE.test(o.url) ? o.url : FAREWELL_FALLBACK_URL } : undefined;
+  const block = beyond ? FAREWELL_BLOCK : o.platform === 'win32' ? WIN_SELF_UPDATE_OFF : undefined;
+  return { ...(banner && { banner }), ...(block && { block }) };
+}

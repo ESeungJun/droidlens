@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { quoteShell as shq } from '@droidlens/core';
 import { host } from './host';
 import { buildFromDelta, parseBlockMap, planDelta, type BlockMap } from './delta';
-import { macBundleOf, macSwapScript, macVerifyArgs, parseTeamId, signatureProblem, winInstall } from './update-steps';
+import { farewellPlan, macBundleOf, macSwapScript, macVerifyArgs, newer, parseTeamId, signatureProblem, winInstall } from './update-steps';
 
 /**
  * GitHub Releases 기반 자체 업데이트.
@@ -48,20 +48,13 @@ export interface UpdateInfo {
   /** 이 실행 형태에서 자동 설치가 가능한지 (개발 모드·지원하지 않는 설치 형태면 false) */
   canInstall: boolean;
   reason?: string;
+  /** 마지막 Electron 안내판: 상한보다 높은 릴리스(Tauri 앱)가 있으면 내려받을 페이지 (#190 5단계) */
+  farewell?: { url: string };
 }
 
 /** 개발용: DROIDLENS_FAKE_VERSION으로 현재 버전을 낮춰 업데이트 흐름을 시험한다 */
 export function currentVersion(): string {
   return process.env.DROIDLENS_FAKE_VERSION ?? host().version();
-}
-
-function newer(a: string, b: string): boolean {
-  const pa = a.replace(/^v/, '').split('.').map(Number);
-  const pb = b.replace(/^v/, '').split('.').map(Number);
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
-  }
-  return false;
 }
 
 /** Rosetta 로 실행 중인 Intel 빌드면 Apple 칩용으로 바꿔 받도록 실제 CPU 를 본다 */
@@ -126,6 +119,9 @@ type Release = { tag_name: string; body?: string; html_url: string; assets: { na
  * 막히면 releases/latest 주소의 리다이렉트로 태그를 알아내고 파일 주소는 이름 규칙으로 만든다 (노트·크기는 없음)
  */
 async function latestRelease(arch: 'arm64' | 'x64'): Promise<Release> {
+  // 개발용: DROIDLENS_FAKE_LATEST=0.18.0 이면 그 태그의 릴리스가 있는 것처럼 본다(파일 없음). 묶은 앱에서는 쓰지 않는다
+  const fake = process.env.DROIDLENS_FAKE_LATEST;
+  if (fake && !host().isPackaged()) return { tag_name: `v${fake}`, html_url: `https://github.com/${REPO}/releases/tag/v${fake}`, assets: [] };
   const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'DroidLens' },
     signal: AbortSignal.timeout(15_000),
@@ -170,6 +166,12 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
     canInstall = false;
     reason = '앱이 있는 폴더에 쓸 권한이 없어 자동 업데이트를 할 수 없습니다';
   }
+  // 마지막 Electron 안내판(#190 5단계): 상한을 넘는 릴리스는 설치하지 않고 띠로 안내한다. Windows 는 이 버전부터 자동 설치를 끈다
+  const plan = farewellPlan({ shell: process.env.DROIDLENS_SHELL === 'tauri' ? 'tauri' : 'electron', platform: process.platform, latest, url: rel.html_url });
+  if (plan.block) {
+    canInstall = false;
+    reason = plan.block;
+  }
   return {
     current,
     latest,
@@ -180,6 +182,7 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
     sumsUrl: sums?.browser_download_url,
     canInstall,
     reason,
+    farewell: plan.banner,
   };
 }
 

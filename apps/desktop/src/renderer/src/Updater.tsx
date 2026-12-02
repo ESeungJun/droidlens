@@ -50,6 +50,40 @@ export function useUpdater() {
   return { info, checking, error, progress, check, install };
 }
 
+/**
+ * 마지막 Electron 안내판 (#190 5단계). 새 앱(Tauri) 릴리스가 나오면 내려받기 페이지로 안내하고 옛 앱 지우기를 알린다.
+ * 닫으면 이번 실행 동안만 숨긴다
+ */
+export function FarewellBanner({ u }: { u: ReturnType<typeof useUpdater> }) {
+  const t = useT();
+  const [closed, setClosed] = useState(false);
+  const [platform, setPlatform] = useState<string>();
+  const url = u.info?.farewell?.url;
+  useEffect(() => {
+    if (url) api.platform().then((p) => setPlatform(p.platform), () => undefined);
+  }, [url]);
+  if (!url || closed) return null;
+  return (
+    <div className="farewell" role="status">
+      <strong>{t('새 DroidLens 를 내려받아 주세요')}</strong>
+      <span>{t('이 앱은 더 이상 업데이트되지 않아요. 새 앱({version})을 내려받아 설치해 주세요.', { version: u.info?.latest ?? '' })}</span>
+      {platform === 'win32' ? (
+        <>
+          <span>{t('새 앱은 다른 폴더에 설치돼요. 설치한 뒤 옛 앱은 지워 주세요.')}</span>
+          <span className="mono faint">{t('옛 앱: {path}', { path: '%LOCALAPPDATA%\\Programs\\droidlens' })}</span>
+          <span className="mono faint">{t('새 앱: {path}', { path: '%LOCALAPPDATA%\\DroidLens' })}</span>
+        </>
+      ) : (
+        <span>{t('응용 프로그램 폴더의 DroidLens 를 새 앱으로 덮어쓰면 옛 앱은 남지 않아요.')}</span>
+      )}
+      <div className="farewell-actions">
+        <button className="btn sm primary" onClick={() => api.openExternal(url)}>{t('내려받기 페이지 열기')}</button>
+        <button className="btn sm" onClick={() => setClosed(true)}>{t('닫기')}</button>
+      </div>
+    </div>
+  );
+}
+
 /** 상단 바: 새 버전이 있을 때만 보이는 버튼 */
 export function UpdateButton({ u }: { u: ReturnType<typeof useUpdater> }) {
   const t = useT();
@@ -60,7 +94,7 @@ export function UpdateButton({ u }: { u: ReturnType<typeof useUpdater> }) {
       </span>
     );
   }
-  if (!u.info?.available) return null;
+  if (!u.info?.available || u.info.farewell) return null; // 안내판이면 설치 버튼 대신 띠(FarewellBanner)가 안내한다
   // 설치에 실패하면 설정 탭을 열지 않아도 알 수 있게 버튼에 표시하고 이유는 툴팁으로 보여 준다
   const title = u.error ? t(u.error) : u.info.canInstall ? t('클릭하면 내려받아 설치하고 다시 시작합니다') : u.info.reason && t(u.info.reason);
   return (

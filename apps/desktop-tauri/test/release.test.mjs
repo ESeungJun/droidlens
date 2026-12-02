@@ -242,3 +242,51 @@ test('sidecar 확인: ready 뒤 stdin 을 닫아도 끝나지 않으면 시간 �
   const ok = run('sidecar-ok.mjs');
   assert.equal(ok.status, 0, ok.stderr);
 });
+
+// 마지막 Electron 안내판 (#190 5단계)
+test('안내판 상한은 이 안내판 버전이고, 상한보다 높은 릴리스만 넘는 것으로 본다', () => {
+  assert.equal(U.FAREWELL_CAP, '0.17.0');
+  assert.equal(U.newer('0.17.1', '0.17.0'), true);
+  assert.equal(U.newer('0.18.0', '0.17.0'), true);
+  assert.equal(U.newer('v1.0.0', '0.17.0'), true);
+  assert.equal(U.newer('0.17.0', '0.17.0'), false);
+  assert.equal(U.newer('0.16.9', '0.17.0'), false);
+  assert.equal(U.newer('0.17.10', '0.17.9'), true);
+});
+
+const REL = 'https://github.com/ESeungJun/droidlens/releases/tag/v0.18.0';
+test('Electron 에서 상한을 넘는 릴리스가 있으면 띠를 띄우고 자동 설치는 막는다', () => {
+  const p = U.farewellPlan({ shell: 'electron', platform: 'darwin', latest: '0.18.0', url: REL });
+  assert.deepEqual(p.banner, { url: REL });
+  assert.ok(p.block, '자동 설치를 막는다');
+});
+
+test('상한을 넘는 릴리스가 없으면 띠를 띄우지 않는다(안내판 버전 자신이 최신일 때)', () => {
+  for (const latest of ['0.17.0', '0.16.1']) {
+    const p = U.farewellPlan({ shell: 'electron', platform: 'darwin', latest, url: REL });
+    assert.equal(p.banner, undefined, latest);
+    assert.equal(p.block, undefined, latest);
+  }
+});
+
+test('Electron Windows 는 이 버전부터 자동 설치를 하지 않는다', () => {
+  const p = U.farewellPlan({ shell: 'electron', platform: 'win32', latest: '0.17.0', url: REL });
+  assert.equal(p.banner, undefined);
+  assert.ok(p.block);
+  const q = U.farewellPlan({ shell: 'electron', platform: 'win32', latest: '0.18.0', url: REL });
+  assert.deepEqual(q.banner, { url: REL });
+  assert.ok(q.block);
+});
+
+test('Tauri 껍데기에서는 안내판도 상한도 걸지 않는다', () => {
+  for (const platform of ['darwin', 'win32']) {
+    assert.deepEqual(U.farewellPlan({ shell: 'tauri', platform, latest: '0.18.0', url: REL }), {});
+  }
+});
+
+test('띠 버튼 주소는 이 저장소의 https 릴리스 페이지만 쓰고, 아니면 최신 릴리스 페이지로 바꾼다', () => {
+  const latestPage = 'https://github.com/ESeungJun/droidlens/releases/latest';
+  for (const url of ['http://github.com/ESeungJun/droidlens/releases/tag/v0.18.0', 'https://evil.example/x', 'https://github.com/other/droidlens/releases/tag/v1', 'javascript:alert(1)', '']) {
+    assert.equal(U.farewellPlan({ shell: 'electron', platform: 'darwin', latest: '0.18.0', url }).banner.url, latestPage, url);
+  }
+});

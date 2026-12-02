@@ -211,4 +211,12 @@ export const common: Record<string, string> = {
   '폰이나 태블릿 없이 에뮬레이터로 바로 시작할 수 있습니다. 처음 켤 때는 1~2분 걸립니다.': 'Start right away on an emulator, no phone or tablet needed. The first boot takes 1–2 minutes.',
   'Android 에뮬레이터를 찾지 못했습니다. 기기 연결 도우미로 먼저 설치하세요': 'Android emulator not found. Install it first with the device setup helper',
   '에뮬레이터가 아닙니다': 'Not an emulator',
+  // 마지막 Electron 안내판 (#190 5단계)
+  '새 DroidLens 를 내려받아 주세요': 'Please download the new DroidLens',
+  '이 앱은 더 이상 업데이트되지 않아요. 새 앱({version})을 내려받아 설치해 주세요.': "This app won't get more updates. Please download and install the new app ({version}).",
+  '새 앱은 다른 폴더에 설치돼요. 설치한 뒤 옛 앱은 지워 주세요.': 'The new app installs to a different folder. After installing it, please uninstall the old app.',
+  '옛 앱: {path}': 'Old app: {path}',
+  '새 앱: {path}': 'New app: {path}',
+  '응용 프로그램 폴더의 DroidLens 를 새 앱으로 덮어쓰면 옛 앱은 남지 않아요.': 'Replace DroidLens in your Applications folder with the new app. The old app won\'t remain.',
+  '내려받기 페이지 열기': 'Open download page',
 };
