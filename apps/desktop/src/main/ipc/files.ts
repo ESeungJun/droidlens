@@ -1,9 +1,9 @@
-import { shell } from 'electron';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
 import * as dl from '@droidlens/core';
 import type { Handle } from '../context';
+import { host } from '../host';
 
 /** DroidLens 데이터 폴더(~/.droidlens)의 파일: 열기·폴더에서 보기·시나리오 리포트 목록·지우기·이미지·기준 이미지 받아들이기 */
 
@@ -33,12 +33,12 @@ function isRunXlsx(full: string): boolean {
 }
 
 export function register(handle: Handle): void {
-  handle('reveal', async (p: string) => shell.showItemInFolder(insideHome(p)));
+  handle('reveal', async (p: string) => host().showItemInFolder(insideHome(p)));
   handle('openPath', async (p: string) => {
     const full = insideHome(p);
     // .xlsx 는 매크로·외부 연결 위험이 있어 우리가 만든 회차 결과표만 연다 (#98)
     if (!/\.(html|png|mp4|json|mmd|apk)$/i.test(full) && !isRunXlsx(full) && full !== resolve(dl.droidlensHome())) throw new Error('열 수 없는 파일 형식입니다');
-    return shell.openPath(full);
+    return host().openPath(full);
   });
   handle('home', async () => dl.droidlensHome());
   handle('scenarios', async () => {

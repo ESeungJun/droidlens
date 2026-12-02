@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DroidLens",
+  "version": "../package.json",
+  "identifier": "io.github.eseungjun.droidlens",
+  "build": {
+    "frontendDist": "../../desktop/out/renderer"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost",
+      "freezePrototype": false,
+      "capabilities": ["main"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "category": "DeveloperTool",
+    "icon": ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"],
+    "resources": {
+      "../dist-sidecar/sidecar.mjs": "sidecar.mjs",
+      "../dist-bin/node": "node",
+      "../dist-res/mcp/": "mcp/",
+      "../dist-res/scrcpy/": "scrcpy/",
+      "../dist-res/agent/": "agent/",
+      "../dist-res/agents/": "agents/",
+      "../dist-res/licenses/": "licenses/"
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}

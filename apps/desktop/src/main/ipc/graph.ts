@@ -1,8 +1,8 @@
-import { app, dialog } from 'electron';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import * as dl from '@droidlens/core';
-import { dev, getWindow, inOrder, send, type Handle } from '../context';
+import { dev, inOrder, send, type Handle } from '../context';
+import { host } from '../host';
 
 /** 화면 지도: 보기·직접 조작 기록·자동 탐색·화면 이동·초기화·내보내기·가져오기 */
 
@@ -115,18 +115,17 @@ export function register(handle: Handle): void {
   handle('graphExport', async (pkg: string) => {
     const g = await dl.ScreenGraph.open(pkg);
     if (!g.nodes.size) throw new Error('내보낼 화면이 없습니다');
-    const r = await dialog.showSaveDialog(getWindow()!, {
-      defaultPath: join(app.getPath('downloads'), `${dl.safeName(pkg)}.droidlens-map.json`),
+    const file = await host().saveFile({
+      defaultPath: join(host().path('downloads'), `${dl.safeName(pkg)}.droidlens-map.json`),
       filters: [{ name: 'DroidLens map', extensions: ['json'] }],
     });
-    if (r.canceled || !r.filePath) return undefined;
-    await writeFile(r.filePath, JSON.stringify(await g.exportBundle()));
-    return r.filePath;
+    if (!file) return undefined;
+    await writeFile(file, JSON.stringify(await g.exportBundle()));
+    return file;
   });
   handle('graphImport', async (pkg: string) => {
-    const r = await dialog.showOpenDialog(getWindow()!, { properties: ['openFile'], filters: [{ name: 'DroidLens map', extensions: ['json'] }] });
-    const file = r.filePaths[0];
-    if (r.canceled || !file) return undefined;
+    const [file] = await host().openFiles({ filters: [{ name: 'DroidLens map', extensions: ['json'] }] });
+    if (!file) return undefined;
     if ((await stat(file)).size > 50 * 1024 * 1024) throw new Error('파일이 너무 큽니다 (50MB 초과)');
     let bundle: unknown;
     try {

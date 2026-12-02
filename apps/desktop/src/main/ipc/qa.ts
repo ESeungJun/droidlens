@@ -1,9 +1,9 @@
-import { BrowserWindow, dialog, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import * as dl from '@droidlens/core';
 import { confirmQa, extractQaPlan, qaJob, runQaPlan, stopQa, type QaRunOptions } from '../qa';
-import { agentsSrc, dev, getWindow, mcpScript, send, type Handle } from '../context';
+import { agentsSrc, dev, mcpScript, send, type Handle } from '../context';
+import { host } from '../host';
 
 /**
  * QA 탭 (#78): 계획·문서·TC 검토·회차 실행·결과. 실행기는 ../qa.ts.
@@ -37,13 +37,13 @@ export function register(handle: Handle): void {
   // 파일은 사람이 대화상자에서 고른 것만 넣는다 (화면이 경로를 넘기지 않는다)
   handle('qaSourcePick', async (id: string) => {
     await dl.loadQaPlan(id);
-    const r = await dialog.showOpenDialog(getWindow()!, {
-      properties: ['openFile', 'multiSelections'],
+    const files = await host().openFiles({
+      multiple: true,
       filters: [{ name: 'QA 문서', extensions: ['md', 'txt', 'pdf', 'csv', 'tsv', 'xlsx'] }],
     });
-    if (r.canceled) return [];
+    if (!files.length) return [];
     const out = [];
-    for (const f of r.filePaths) {
+    for (const f of files) {
       try {
         // TC 표는 바로 가져오지 않고 미리보기에서 확인한 뒤 가져온다 (#153)
         const a = await dl.addQaSource(id, f, { deferTcImport: true });
@@ -144,35 +144,7 @@ export function register(handle: Handle): void {
   });
   handle('qaRunPreview', async (id: string, runId: string, lang?: string) => {
     const { path } = await dl.writeQaRunExport(id, runId, 'html', langOf(lang));
-    openPreview(path);
+    await host().openPreview(path);
     return path;
   });
-}
-
-/**
- * 단계별 리포트를 앱 안 창으로 연다 (#98). 우리가 만든 파일만 띄우고, 노드·preload 없는 sandbox 창이다.
- * 다른 페이지로 가거나 새 창을 열려 하면 막고, http(s) 링크만 기본 브라우저로 넘긴다.
- */
-function openPreview(file: string): void {
-  const parent = getWindow() ?? undefined;
-  const win = new BrowserWindow({
-    width: 1100,
-    height: 900,
-    parent,
-    title: 'DroidLens',
-    backgroundColor: parent?.getBackgroundColor(),
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-  });
-  const external = (url: string) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
-  };
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    external(url);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (e, url) => {
-    e.preventDefault();
-    external(url);
-  });
-  void win.loadFile(file);
 }

@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "메인 창만 쓰는 최소 권한: dl_invoke 호출, dl_events(미러 조각 Channel), dl-ev 이벤트 듣기, 제목 줄 끌기. 미리보기 창에는 권한을 주지 않는다 (#190)",
+  "windows": ["main"],
+  "permissions": [
+    "allow-dl-invoke",
+    "allow-dl-events",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
+}

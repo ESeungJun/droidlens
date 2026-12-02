@@ -42,6 +42,30 @@ jobs:
           exit 1
       - run: pnpm --filter @droidlens/desktop typecheck
       - run: pnpm --filter @droidlens/desktop build
+      # Tauri 껍데기의 Node sidecar(#190): 타입 검사·번들·틀/Host 시험
+      - run: pnpm --filter @droidlens/desktop-tauri typecheck
+      - run: pnpm --filter @droidlens/desktop-tauri build:sidecar
+      - run: pnpm --filter @droidlens/desktop-tauri test
+
+  # Tauri 껍데기 Rust(#190): clippy 경고 0 과 단위 시험. 앱 묶기·서명은 배포 단계(4단계)에서 한다
+  tauri:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-tauri/src-tauri
+      - run: rustup component add clippy
+      # 묶지 않는 빌드라 자원·화면은 빈 자리만 둔다(tauri-build 가 경로가 있는지만 본다)
+      - run: node apps/desktop-tauri/scripts/prepare-resources.mjs --stub
+      - run: mkdir -p apps/desktop/out/renderer && echo '<!doctype html>' > apps/desktop/out/renderer/index.html
+      - working-directory: apps/desktop-tauri/src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - working-directory: apps/desktop-tauri/src-tauri
+        run: cargo test --locked
 
   # 구현 하네스(#91): 규칙표 · 구조 규칙(레이어) · 하드코딩 색 · 기능 지도 · 하네스 시험. 의존성 설치 없이 빨리 끝난다
   harness:
@@ -53,8 +77,10 @@ jobs:
           persist-credentials: false
       - run: bash scripts/harness/check-rules.sh
       - run: bash scripts/harness/check-layers.sh
+      - run: bash scripts/harness/check-host.sh
       - run: bash scripts/harness/check-tokens.sh
       - run: bash scripts/harness/check-map.sh
+      - run: bash scripts/harness/check-version.sh
       # 기기 확인 스크립트는 CI 에서 돌리지 못해 문법만 본다(scripts/verify, #91)
       - run: for f in scripts/verify/*.sh; do bash -n "$f" || exit 1; done
       - run: for t in scripts/harness/tests/*.test.sh; do bash "$t" || exit 1; done

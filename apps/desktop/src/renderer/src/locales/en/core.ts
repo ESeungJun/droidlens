@@ -158,4 +158,7 @@ export const core: Record<string, string> = {
   '다시 열기': 'Reopen',
   중앙값: 'median',
   '표본을 모으는 중…': 'Collecting samples…',
+  // 마지막 Electron 안내판 (#190 5단계)
+  '새 DroidLens 는 내려받아 설치해 주세요': 'Please download and install the new DroidLens',
+  'Windows 는 이 버전부터 자동 설치를 하지 않아요. 새 DroidLens 를 내려받아 주세요': "Automatic install is off on Windows from this version. Please download the new DroidLens",
 };

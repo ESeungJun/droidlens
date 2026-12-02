@@ -60,6 +60,8 @@ export interface UpdateInfo {
   url: string;
   canInstall: boolean;
   reason?: string;
+  /** 마지막 Electron 안내판: 새 앱(Tauri) 릴리스 페이지 (#190 5단계) */
+  farewell?: { url: string; os: 'win' | 'mac' };
 }
 
 export interface AgentStatus {
@@ -279,6 +281,16 @@ export const api = {
   adbStatus: () => call<AdbStatus>('adbStatus'),
   setAdbPath: (p: string) => call<AdbStatus>('setAdbPath', p),
   setTheme: (t: 'system' | 'light' | 'dark') => call<void>('setTheme', t),
+  /** 설정 파일에 저장된 테마 */
+  themeGet: () => call<'system' | 'light' | 'dark'>('themeGet'),
+  /** 껍데기(Tauri)의 기능 처리기가 다시 떴을 때 / 다시 띄우지 못했을 때 */
+  onSidecarRestarted: (fn: () => void) => window.dl.on('sidecar:restarted', () => fn()),
+  onSidecarFailed: (fn: () => void) => window.dl.on('sidecar:failed', () => fn()),
+  /** 설정 파일에 저장된 화면 언어. 없으면 null */
+  langGet: () => call<'ko' | 'en' | 'system' | null>('langGet'),
+  setLang: (l: 'ko' | 'en' | 'system') => call<void>('setLang', l),
+  /** Tauri 앱이 옛 Electron 앱 경로로 등록된 MCP 를 다시 등록했을 때 */
+  onMcpMigrated: (fn: () => void) => window.dl.on('mcp:migrated', () => fn()),
   integration: () => call<Integration>('integration'),
   registerMcp: () => call<string>('registerMcp'),
   setClaudeConfigDir: (p: string) => call<void>('setClaudeConfigDir', p),

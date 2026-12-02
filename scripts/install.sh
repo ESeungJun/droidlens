@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# DroidLens 설치·업데이트 (macOS, Linux)
+# DroidLens 설치·업데이트 (macOS)
 #   curl -fsSL https://raw.githubusercontent.com/ESeungJun/droidlens/master/scripts/install.sh | bash
 #
 # macOS: 최신 릴리스 zip 을 받아 /Applications/DroidLens.app 을 설치·교체하고 실행한다.
 #        브라우저가 아니라 curl 로 받으므로 Gatekeeper 경고 없이 바로 열린다.
-# Linux: AppImage 를 ~/.local/bin/DroidLens.AppImage 로 받고 실행 권한을 준다.
+# Linux 는 0.17.0 부터 내지 않는다(마지막 Linux 버전 0.16.1 링크를 알려 준다).
 #
 # 받은 파일은 릴리스의 SHA256SUMS 와 대조하고, 다르면 설치하지 않는다.
 # 전체를 main 함수로 감싸 두어 다운로드가 중간에 끊겨도 일부만 실행되지 않는다.
@@ -77,17 +77,8 @@ main() {
       open "$DEST/DroidLens.app"
       ;;
     Linux)
-      [ "$(uname -m)" = "x86_64" ] || die "Linux 는 x86_64 만 지원합니다"
-      local FILE="DroidLens-${VERSION}-linux-x86_64.AppImage"
-      local DEST="$HOME/.local/bin/DroidLens.AppImage"
-      mkdir -p "$(dirname "$DEST")"
-      say "${FILE} 내려받는 중…"
-      curl -fL --progress-bar -o "$TMP/$FILE" "$BASE/$FILE" || die "내려받지 못했습니다: $BASE/$FILE"
-      verify "$TMP/$FILE" "$FILE"
-      mv "$TMP/$FILE" "$DEST"
-      chmod +x "$DEST"
-      say "설치 완료: $DEST (v${VERSION})"
-      echo "실행: $DEST"
+      # Linux 는 0.17.0(마지막 Electron 안내판 버전)부터 내지 않는다 (#190, 2026-12-02)
+      die "Linux 는 0.17.0 부터 지원하지 않아요. 마지막 Linux 버전(0.16.1): https://github.com/${REPO}/releases/tag/v0.16.1"
       ;;
     *)
       die "Windows 는 Releases 에서 설치 파일(.exe)을 받으세요: https://github.com/${REPO}/releases/latest"

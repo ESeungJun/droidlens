@@ -15,7 +15,7 @@ import { PerfTab } from './tabs/PerfTab';
 import { AppDataTab } from './tabs/AppDataTab';
 import { ChatPanel } from './ChatPanel';
 import { DeviceSetup } from './DeviceSetup';
-import { UpdateButton, useUpdater } from './Updater';
+import { FarewellBanner, UpdateButton, useUpdater } from './Updater';
 import { useT } from './i18n';
 
 interface Ctx {
@@ -110,6 +110,8 @@ export function App() {
   }, []);
   const [toastMsg, setToastMsg] = useState<{ msg: string; err?: boolean } | null>(null);
   const [adbOk, setAdbOk] = useState<boolean | null>(null);
+  /** 기능 처리기(Tauri sidecar)를 다시 띄우지 못함. 앱을 다시 시작해야 한다 */
+  const [shellFailed, setShellFailed] = useState(false);
   const [chatOpen, setChatOpen] = useState(initial.get('chat') === '1');
   const updater = useUpdater();
   const qa = useQaState();
@@ -155,6 +157,22 @@ export function App() {
     },
     [t],
   );
+
+  // Tauri 껍데기: 기능 처리기가 죽었다 다시 뜨면 하던 일이 끊겼다고 알리고, 끝내 못 띄우면 계속 보이게 남긴다(Electron 에서는 오지 않음)
+  useEffect(() => {
+    const offRestarted = api.onSidecarRestarted(() => {
+      setShellFailed(false);
+      toast('기능 처리기를 다시 켰어요. 하던 작업을 다시 해 주세요.', true);
+    });
+    const offFailed = api.onSidecarFailed(() => setShellFailed(true));
+    // Tauri 앱이 처음 떴을 때 옛 Electron 앱 경로로 등록된 MCP 를 새 경로로 바꿨으면 알린다
+    const offMcp = api.onMcpMigrated(() => toast('Claude Code 연동(MCP)을 새 앱 경로로 다시 등록했어요.'));
+    return () => {
+      offRestarted();
+      offFailed();
+      offMcp();
+    };
+  }, [toast]);
 
   const run = useCallback(
     async <T,>(p: Promise<T>) => {
@@ -291,8 +309,8 @@ export function App() {
   return (
     <AppCtx.Provider value={ctx}>
       <div className="app">
-        <header className="topbar">
-          <span className="brand">
+        <header className="topbar" data-tauri-drag-region>
+          <span className="brand" data-tauri-drag-region>
             Droid<em>Lens</em>
           </span>
           <select
@@ -348,7 +366,7 @@ export function App() {
               {agentBusy ? t('에이전트 준비 중…') : agent?.running ? t('⚡ 에이전트') : t('에이전트 꺼짐')}
             </button>
           )}
-          <div className="spacer" />
+          <div className="spacer" data-tauri-drag-region />
           {tab !== 'qa' && qa.confirms.length > 0 ? (
             <button className="pill warn-pill" style={{ cursor: 'pointer' }} onClick={() => openTab('qa')} title={t('QA 실행이 사용자 확인을 기다립니다')}>
               ⚠ {t('QA 확인 요청 {n}', { n: qa.confirms.length })}
@@ -508,6 +526,13 @@ export function App() {
           </main>
           {chatOpen && <ChatPanel onClose={() => setChatOpen(false)} />}
         </div>
+        <FarewellBanner u={updater} />
+        {shellFailed && (
+          <div className="shell-alert" role="alert">
+            <strong>{t('기능 처리기가 멈췄어요. 앱을 다시 시작해 주세요.')}</strong>
+            <span className="faint">{t('기록 파일: {path}', { path: '~/.droidlens/sidecar.log' })}</span>
+          </div>
+        )}
         {toastMsg && <div className={`toast ${toastMsg.err ? 'err' : ''}`}>{toastMsg.msg}</div>}
       </div>
     </AppCtx.Provider>

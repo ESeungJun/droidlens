@@ -1,0 +1,32 @@
+[package]
+name = "droidlens-tauri"
+version = "0.17.0"
+edition = "2021"
+publish = false
+description = "DroidLens 데스크톱 Tauri 껍데기 (#190)"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[features]
+# 앱 자동 설치(updater.ts)를 켠다. Tauri 앱을 실제로 배포할 때(#190 6단계) 릴리스 빌드에서 켠다
+self-update = []
+
+[dependencies]
+tauri = { version = "=2.12.5", features = [] }
+tauri-plugin-dialog = "=2.8.4"
+tauri-plugin-opener = "=2.7.2"
+tauri-plugin-clipboard-manager = "=2.5.0"
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "fs", "io-util"] }
+
+# 미리보기 파일을 O_NOFOLLOW·O_NONBLOCK 으로 연다(preview.rs)
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
