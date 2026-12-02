@@ -16,6 +16,10 @@ tauri-plugin-clipboard-manager = "=2.5.0"
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "time", "fs", "io-util"] }
 
+# 미리보기 파일을 O_NOFOLLOW·O_NONBLOCK 으로 연다(preview.rs)
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
 [profile.release]
 codegen-units = 1
 lto = true
