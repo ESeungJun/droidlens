@@ -49,14 +49,41 @@ rm -rf ${shq(o.dir)}
 `;
 }
 
-const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
+/** codesign -dv 출력에서 서명한 팀 id. 서명이 없거나 임시(ad-hoc) 서명이면 undefined */
+export function parseTeamId(dv: string): string | undefined {
+  const v = /^TeamIdentifier=(.+)$/m.exec(dv)?.[1].trim();
+  return v && v !== 'not set' ? v : undefined;
+}
 
-/** Windows 설치 프로그램을 띄우는 명령 */
-export function winInstall(o: { shell: ShellKind; file: string; pids: number[] }): { cmd: string; args: string[] } {
+/**
+ * 받은 mac 번들을 설치해도 되는지. 막을 이유가 있으면 그 글 (#190 4단계).
+ * 체크섬은 같은 릴리스의 SHA256SUMS 와만 견주므로, 릴리스 파일을 바꿀 수 있는 사람은 체크섬도 바꿀 수 있다.
+ * 그래서 지금 앱과 같은 팀(Developer ID)이 서명한 올바른 번들만 받는다. 지금 앱에 서명이 없으면(개발·시험 빌드) 견줄 기준이 없어 설치하지 않는다
+ */
+export function signatureProblem(o: { current?: string; next?: string; nextValid: boolean }): string | undefined {
+  if (!o.current) return '지금 앱에 개발자 서명이 없어 자동 설치를 하지 않습니다(개발·시험 빌드). 릴리스 페이지에서 받아 설치하세요';
+  if (!o.nextValid) return '받은 앱의 서명이 올바르지 않습니다. 설치하지 않습니다';
+  if (o.next !== o.current) return `받은 앱의 서명자(${o.next ?? '없음'})가 지금 앱(${o.current})과 다릅니다. 설치하지 않습니다`;
+  return undefined;
+}
+
+/** PowerShell 작은따옴표 글. PowerShell 은 ‘ ’ ‚ ‛ 도 작은따옴표로 읽으므로 모두 두 번 쓴다 */
+export const psq = (s: string) => `'${s.replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')}'`;
+
+/**
+ * Windows 설치 프로그램을 띄우는 명령. relaunch 는 Tauri 에서 설치가 실패했을 때 다시 띄울 지금 앱 exe
+ * (Tauri NSIS 의 /R 은 성공했을 때만 다시 띄운다)
+ */
+export function winInstall(o: { shell: ShellKind; file: string; pids: number[]; relaunch?: string }): { cmd: string; args: string[] } {
   const pids = checkPids(o.pids);
   // 설치 파일이 실행 중인 앱 종료를 기다린다
   if (o.shell === 'electron') return { cmd: o.file, args: ['/S', '--force-run'] };
-  // Tauri NSIS 는 껍데기 exe 만 끝내 준다. sidecar 의 node.exe 도 설치 폴더에 있어 끝나기 전에 덮어쓰면 설치가 실패하므로 둘 다 기다린다
-  const command = `Wait-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue; Start-Process -FilePath ${psq(o.file)} -ArgumentList '/S','/UPDATE','/R'`;
+  if (!o.relaunch) throw new Error('설치가 실패했을 때 다시 띄울 앱 경로가 없습니다');
+  // Tauri NSIS 는 껍데기 exe 만 끝내 준다. sidecar 의 node.exe 도 설치 폴더에 있어 끝나기 전에 덮어쓰면 설치가 실패하므로 둘 다 기다린다.
+  // MCP 서버 같은 다른 node.exe 는 설치 프로그램의 훅(src-tauri/windows/hooks.nsh)이 끝낸다
+  const command =
+    `Wait-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue; ` +
+    `$p = Start-Process -FilePath ${psq(o.file)} -ArgumentList '/S','/UPDATE','/R' -Wait -PassThru; ` +
+    `if (-not $p -or $p.ExitCode -ne 0) { Start-Process -FilePath ${psq(o.relaunch)} }`;
   return { cmd: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command] };
 }

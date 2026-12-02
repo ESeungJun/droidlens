@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { quoteShell as shq } from '@droidlens/core';
 import { host } from './host';
 import { buildFromDelta, parseBlockMap, planDelta, type BlockMap } from './delta';
-import { macBundleOf, macSwapScript, winInstall } from './update-steps';
+import { macBundleOf, macSwapScript, parseTeamId, signatureProblem, winInstall } from './update-steps';
 
 /**
  * GitHub Releases 기반 자체 업데이트.
@@ -18,7 +18,7 @@ import { macBundleOf, macSwapScript, winInstall } from './update-steps';
  * 받은 파일은 릴리스의 SHA256SUMS 와 대조해 다르면 설치하지 않는다.
  * 가능하면 달라진 조각만 받는다 (delta.ts). 이전 파일은 macOS·Windows 는 지난번에 받아 둔 설치 파일(update-cache),
  * Linux 는 지금 실행 중인 AppImage 다. 처음이거나 조각 정보가 없으면 전체를 받는다.
- *  - macOS: zip을 받아 풀고, 앱이 종료되면 번들을 교체한 뒤 다시 연다 (분리된 셸 스크립트)
+ *  - macOS: zip을 받아 풀고, 지금 앱과 같은 팀이 서명한 번들인지 확인한 뒤(codesign), 앱이 종료되면 번들을 교체하고 다시 연다 (분리된 셸 스크립트)
  *  - Windows: NSIS 설치 파일을 조용히(/S) 실행하고 설치 후 다시 실행한다 (껍데기마다 인자가 다르다, update-steps.ts)
  *  - Linux: AppImage 파일을 바꾸고 다시 실행
  */
@@ -89,6 +89,16 @@ function macBundle(): string {
 /** 앱 교체 전에 끝나기를 기다릴 프로세스: 앱(Electron 은 지금 프로세스, Tauri 는 Rust 껍데기)과 지금 프로세스(Tauri 는 sidecar) */
 const appPids = () => [host().appPid(), process.pid];
 
+/** 앱 번들에 서명한 팀 id. 서명이 없거나 임시 서명이면 undefined (codesign -dv 는 결과를 stderr 로 낸다) */
+async function teamOf(app: string): Promise<string | undefined> {
+  try {
+    const { stderr } = await run('codesign', ['-dv', app]);
+    return parseTeamId(stderr);
+  } catch (e) {
+    return parseTeamId((e as { stderr?: string }).stderr ?? '');
+  }
+}
+
 /** 교체할 앱 파일(번들)과 그 폴더에 쓸 수 있는지. Windows 는 설치 프로그램이 권한을 따로 다루므로 보지 않는다 */
 async function installTargetWritable(): Promise<boolean> {
   if (process.platform === 'darwin') {
@@ -142,6 +152,10 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
     // 다운로드 폴더에서 바로 연 앱은 macOS 가 읽기 전용 임시 위치(App Translocation)에서 실행하므로 교체할 수 없다
     canInstall = false;
     reason = '앱이 macOS 임시 위치에서 실행 중이라 자동 업데이트를 할 수 없습니다. DroidLens 를 응용 프로그램 폴더로 옮긴 뒤 다시 여세요';
+  } else if (process.platform === 'darwin' && !(await teamOf(macBundle()))) {
+    // 받은 앱은 지금 앱과 같은 팀 서명인지로 확인한다. 지금 앱에 서명이 없으면 견줄 기준이 없다(update-steps.ts signatureProblem)
+    canInstall = false;
+    reason = signatureProblem({ nextValid: false });
   } else if (!(await installTargetWritable())) {
     canInstall = false;
     reason = '앱이 있는 폴더에 쓸 권한이 없어 자동 업데이트를 할 수 없습니다';
@@ -317,6 +331,13 @@ async function prepareAndLaunch(
     const unpacked = join(dir, 'unpacked');
     await run('ditto', ['-x', '-k', file, unpacked]);
     const newApp = join(unpacked, 'DroidLens.app');
+    // 체크섬은 같은 릴리스의 SHA256SUMS 와만 견주므로, 서명이 올바르고 지금 앱과 같은 팀인지 한 번 더 본다
+    const nextValid = await run('codesign', ['--verify', '--deep', '--strict', newApp]).then(
+      () => true,
+      () => false,
+    );
+    const problem = signatureProblem({ current: await teamOf(macBundle()), next: await teamOf(newApp), nextValid });
+    if (problem) throw new Error(problem);
     const log = join(host().path('home'), '.droidlens', 'update.log');
     await mkdir(dirname(log), { recursive: true });
     const script = macSwapScript({ log, label: `${info.current} -> ${info.latest}`, pids: appPids(), target: macBundle(), newApp, dir });
@@ -326,7 +347,8 @@ async function prepareAndLaunch(
     spawn('/bin/sh', [sh], { detached: true, stdio: 'ignore', env: cleanEnv() }).unref();
   } else if (process.platform === 'win32') {
     onProgress(1, '설치 프로그램 실행 중…');
-    const { cmd, args } = winInstall({ shell: host().kind, file, pids: appPids() });
+    // Windows 설치 파일은 아직 코드 서명이 없어 체크섬만 확인한다(설계서 보안 절)
+    const { cmd, args } = winInstall({ shell: host().kind, file, pids: appPids(), relaunch: host().appExe() });
     spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true, env: cleanEnv() }).unref();
   } else {
     onProgress(1, '교체 중…');

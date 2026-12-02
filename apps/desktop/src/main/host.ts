@@ -1,4 +1,5 @@
 import type { EventChannel, InvokeChannel } from '../shared/channels';
+import { isThemeSetting, type ThemeSetting } from '../shared/setting-values';
 import type { ShellKind } from './update-steps';
 
 /**
@@ -7,7 +8,7 @@ import type { ShellKind } from './update-steps';
  * 구현: Electron 은 host-electron.ts. 앱 입구(index.ts)가 시작할 때 setHost 로 넣는다.
  */
 
-export type ThemeSource = 'system' | 'light' | 'dark';
+export type ThemeSource = ThemeSetting;
 export type PathName = 'userData' | 'downloads' | 'home';
 export interface FileFilter {
   name: string;
@@ -53,6 +54,8 @@ export interface Host {
   resourcesRoot(): string;
   /** 앱 프로세스 번호. 업데이트 설치는 이 프로세스가 끝난 뒤 앱을 바꾼다(Electron 은 지금 프로세스, Tauri 는 Rust 껍데기) */
   appPid(): number;
+  /** 앱 실행 파일 경로(Electron 은 지금 실행 파일, Tauri 는 Rust 껍데기 exe). Windows 설치가 실패하면 이것을 다시 띄운다 */
+  appExe(): string;
   /** 이 껍데기가 업데이트 자동 설치를 막는 이유. 막지 않으면 undefined (Tauri 는 self-update 기능을 켜고 만든 빌드에서만 설치한다, #190) */
   selfUpdateBlocked(): string | undefined;
   quit(): void;
@@ -83,4 +86,4 @@ export function host(): Host {
   return current;
 }
 
-export const isThemeSource = (v: unknown): v is ThemeSource => v === 'system' || v === 'light' || v === 'dark';
+export const isThemeSource = isThemeSetting;

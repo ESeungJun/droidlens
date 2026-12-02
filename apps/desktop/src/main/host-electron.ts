@@ -81,6 +81,7 @@ export const electronHost: Host = {
   isPackaged: () => app.isPackaged,
   resourcesRoot: () => (app.isPackaged ? process.resourcesPath : resolve(app.getAppPath(), '../..')),
   appPid: () => process.pid,
+  appExe: () => process.execPath,
   selfUpdateBlocked: () => undefined,
   quit: () => app.quit(),
 };

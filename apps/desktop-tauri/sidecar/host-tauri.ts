@@ -107,6 +107,8 @@ export function createTauriHost(out: Outbox, env: NodeJS.ProcessEnv = process.en
       const pid = Number(env.DROIDLENS_SHELL_PID);
       return Number.isSafeInteger(pid) && pid > 0 ? pid : process.ppid;
     },
+    // 껍데기가 자기 exe 경로를 넘긴다(DROIDLENS_SHELL_EXE). Windows 설치가 실패하면 이것을 다시 띄운다
+    appExe: () => env.DROIDLENS_SHELL_EXE || '',
     // 자동 설치는 Rust 를 self-update 기능으로 만든 빌드에서만 한다(껍데기가 DROIDLENS_SELF_UPDATE=1 을 넘김).
     // Tauri 앱을 실제로 배포하기 전까지는 이 기능을 끈 채로 만든다(#190)
     selfUpdateBlocked: () => (env.DROIDLENS_SELF_UPDATE === '1' ? undefined : TAURI_NO_INSTALL),

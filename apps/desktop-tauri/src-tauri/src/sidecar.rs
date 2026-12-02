@@ -226,8 +226,10 @@ impl Sidecar {
             .env("DROIDLENS_VERSION", self.app.package_info().version.to_string())
             .env("DROIDLENS_PACKAGED", if l.packaged { "1" } else { "0" })
             .env("DROIDLENS_SHELL", "tauri")
-            // 업데이트 설치가 끝나기를 기다릴 앱 프로세스(host-tauri.ts appPid). 아래 두 값은 부모 환경의 같은 이름을 덮어쓴다
+            // 업데이트 설치가 끝나기를 기다릴 앱 프로세스(host-tauri.ts appPid). 아래 값들은 부모 환경의 같은 이름을 덮어쓴다
             .env("DROIDLENS_SHELL_PID", std::process::id().to_string())
+            // Windows 업데이트 설치가 실패하면 다시 띄울 껍데기 exe(host-tauri.ts appExe)
+            .env("DROIDLENS_SHELL_EXE", std::env::current_exe().unwrap_or_default())
             .env("DROIDLENS_SELF_UPDATE", self_update_env())
             .env("DROIDLENS_USERDATA", data)
             .env("DROIDLENS_DOWNLOADS", downloads)
