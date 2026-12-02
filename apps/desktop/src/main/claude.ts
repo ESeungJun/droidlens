@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import * as dl from '@droidlens/core';
 import { readConfig } from './context';
+import { winShellCommand } from './win-cmd';
 
 /**
  * Claude Code 헤드리스 실행(`claude -p --output-format stream-json`). 대화창(chat.ts)과 QA 탭(qa.ts)이 같이 쓴다.
@@ -24,10 +25,6 @@ export interface ClaudeEnv {
 
 let resolved: Promise<ClaudeEnv> | null = null;
 
-/** cmd.exe 에 넘길 인자: 공백·따옴표가 있으면 큰따옴표로 감싼다 */
-function winQuote(a: string): string {
-  return /[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a;
-}
 
 /** GUI 앱은 셸 PATH를 물려받지 않으므로 로그인 셸에서 claude 위치와 PATH를 한 번 알아낸다 */
 export function resolveClaude(): Promise<ClaudeEnv> {
@@ -35,7 +32,8 @@ export function resolveClaude(): Promise<ClaudeEnv> {
     if (process.platform === 'win32') {
       const { stdout } = await run('where', ['claude'], { timeout: 10_000 });
       const bin = stdout.split(/\r?\n/)[0].trim();
-      const { stdout: v } = await run(winQuote(bin), ['--version'], { timeout: 15_000, shell: true });
+      const w = winShellCommand(bin, ['--version']);
+      const { stdout: v } = await run(w.command, w.args, { timeout: 15_000, shell: true });
       return { bin, path: process.env.PATH ?? '', version: v.trim() };
     }
     const sh = process.env.SHELL || '/bin/zsh';
@@ -70,10 +68,9 @@ export async function claudeAuthStatus(): Promise<dl.ClaudeAuthStatus> {
   const c = await resolveClaude();
   const env = await claudeProcessEnv(c);
   try {
-    const { stdout } =
-      process.platform === 'win32'
-        ? await run(winQuote(c.bin), ['auth', 'status', '--json'], { timeout: 15_000, env, shell: true })
-        : await run(c.bin, ['auth', 'status', '--json'], { timeout: 15_000, env });
+    const args = ['auth', 'status', '--json'];
+    const w = process.platform === 'win32' ? winShellCommand(c.bin, args) : undefined;
+    const { stdout } = w ? await run(w.command, w.args, { timeout: 15_000, env, shell: true }) : await run(c.bin, args, { timeout: 15_000, env });
     return dl.parseClaudeAuthStatus(stdout);
   } catch (e) {
     // 로그인이 안 됐으면 종료 코드 1 로 끝나면서 JSON 을 낼 수 있다
@@ -264,7 +261,6 @@ export async function startClaude(
     writeFile(promptFile, req.context),
   ]);
   const win = process.platform === 'win32';
-  const path = (p: string) => (win ? winQuote(p) : p);
   const tokens = (xs: string[]) => {
     // 셸로 넘기는 도구 이름은 공백·따옴표 없는 토큰만 (Windows cmd.exe)
     for (const x of xs) if (!/^[\w*.:-]+$/.test(x)) throw new Error(`도구 이름 형식이 아닙니다: ${x}`);
@@ -280,10 +276,10 @@ export async function startClaude(
     '--setting-sources',
     'project',
     '--mcp-config',
-    path(mcpFile),
+    mcpFile,
     ...(req.strictMcp === false ? [] : ['--strict-mcp-config']),
     '--agents',
-    path(agentsFile),
+    agentsFile,
     '--agent',
     req.agent,
     // 비대화형이라 권한 확인 창을 띄울 수 없으므로 쓸 도구만 미리 허용한다
@@ -293,12 +289,14 @@ export async function startClaude(
     // 기기 화면·문서에 섞인 지시문으로 이 컴퓨터의 파일을 읽어 밖으로 흘리지 못하게 한다
     `--disallowedTools=${BLOCKED_BUILTIN_TOOLS.join(',')}`,
     '--append-system-prompt-file',
-    path(promptFile),
+    promptFile,
     ...(req.stream ? ['--input-format', 'stream-json'] : []),
   ];
   if (req.sessionId) args.push('--resume', req.sessionId);
 
-  const child = spawn(win ? winQuote(claude.bin) : claude.bin, args, {
+  // Windows 는 claude.cmd 를 셸로 띄우므로 모든 인자를 cmd.exe 규칙으로 이스케이프한다(win-cmd.ts)
+  const cmd = win ? winShellCommand(claude.bin, args) : { command: claude.bin, args };
+  const child = spawn(cmd.command, cmd.args, {
     cwd,
     env: await claudeProcessEnv(claude),
     stdio: ['pipe', 'pipe', 'pipe'],

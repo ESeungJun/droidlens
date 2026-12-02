@@ -1,4 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { isLangSetting, type LangSetting } from '../../shared/setting-values';
+import { api } from './api';
+import { useSyncedSetting } from './synced-setting';
 import { en } from './locales/en';
 
 /**
@@ -7,21 +10,9 @@ import { en } from './locales/en';
  * 값 끼워 넣기: t('에이전트 {n}개 설치', { n: 2 })
  */
 export type Lang = 'ko' | 'en';
-export type LangSetting = Lang | 'system';
-
-const KEY = 'droidlens.lang';
+export type { LangSetting };
 
 const systemLang = (): Lang => (navigator.language.toLowerCase().startsWith('ko') ? 'ko' : 'en');
-
-function readSetting(): LangSetting {
-  try {
-    const v = localStorage.getItem(KEY);
-    if (v === 'ko' || v === 'en' || v === 'system') return v;
-  } catch {
-    /* 저장소를 못 쓰면 시스템 언어 */
-  }
-  return 'system';
-}
 
 export type Vars = Record<string, string | number>;
 
@@ -40,17 +31,15 @@ interface I18n {
 const I18nCtx = createContext<I18n>({ lang: 'ko', setting: 'system', setSetting: () => undefined, t: (s) => s });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [setting, setSettingState] = useState<LangSetting>(readSetting);
+  // 화면이 기억한 값이 없으면 설정 파일(~/.droidlens/config.json)의 값을 받아 따른다(테마와 같은 방식, synced-setting.ts)
+  const [setting, setSetting] = useSyncedSetting<LangSetting>({
+    key: 'droidlens.lang',
+    isValid: isLangSetting,
+    fallback: 'system',
+    get: api.langGet,
+    set: api.setLang,
+  });
   const lang: Lang = setting === 'system' ? systemLang() : setting;
-
-  const setSetting = useCallback((s: LangSetting) => {
-    setSettingState(s);
-    try {
-      localStorage.setItem(KEY, s);
-    } catch {
-      /* 이번 실행 동안만 적용 */
-    }
-  }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang;

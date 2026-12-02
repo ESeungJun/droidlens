@@ -1,4 +1,6 @@
 import type { EventChannel, InvokeChannel } from '../shared/channels';
+import { isThemeSetting, type ThemeSetting } from '../shared/setting-values';
+import type { ShellKind } from './update-steps';
 
 /**
  * 껍데기(Electron·Tauri)가 IPC 처리기에 내주는 기능 (#190).
@@ -6,7 +8,7 @@ import type { EventChannel, InvokeChannel } from '../shared/channels';
  * 구현: Electron 은 host-electron.ts. 앱 입구(index.ts)가 시작할 때 setHost 로 넣는다.
  */
 
-export type ThemeSource = 'system' | 'light' | 'dark';
+export type ThemeSource = ThemeSetting;
 export type PathName = 'userData' | 'downloads' | 'home';
 export interface FileFilter {
   name: string;
@@ -14,6 +16,8 @@ export interface FileFilter {
 }
 
 export interface Host {
+  /** 어느 껍데기인지. 업데이트 설치·MCP 등록 명령이 다르다 */
+  readonly kind: ShellKind;
   /**
    * 렌더러가 부르는 채널에 처리기를 건다. 응답 감싸기({ok,data}/{ok,error})는 context.handle 이 한다.
    * 메인 창이 아닌 곳(미리보기 창 등)에서 온 호출은 구현이 거절한다(#190)
@@ -48,7 +52,11 @@ export interface Host {
   isPackaged(): boolean;
   /** 번들 자원 폴더. 개발 실행이면 저장소 루트 */
   resourcesRoot(): string;
-  /** 이 껍데기가 업데이트 자동 설치를 막는 이유. 막지 않으면 undefined (Tauri 시험 빌드는 4단계 전까지 막는다, #190) */
+  /** 앱 프로세스 번호. 업데이트 설치는 이 프로세스가 끝난 뒤 앱을 바꾼다(Electron 은 지금 프로세스, Tauri 는 Rust 껍데기) */
+  appPid(): number;
+  /** 앱 실행 파일 경로(Electron 은 지금 실행 파일, Tauri 는 Rust 껍데기 exe). Windows 설치가 실패하면 이것을 다시 띄운다 */
+  appExe(): string;
+  /** 이 껍데기가 업데이트 자동 설치를 막는 이유. 막지 않으면 undefined (Tauri 는 self-update 기능을 켜고 만든 빌드에서만 설치한다, #190) */
   selfUpdateBlocked(): string | undefined;
   quit(): void;
 }
@@ -78,4 +86,4 @@ export function host(): Host {
   return current;
 }
 
-export const isThemeSource = (v: unknown): v is ThemeSource => v === 'system' || v === 'light' || v === 'dark';
+export const isThemeSource = isThemeSetting;

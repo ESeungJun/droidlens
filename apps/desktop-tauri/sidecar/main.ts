@@ -17,6 +17,7 @@ import { readConfig } from '../../desktop/src/main/context';
 import { isThemeSource, setHost } from '../../desktop/src/main/host';
 import { flushGraphs, installAgentApk, registerAll, stopAll } from '../../desktop/src/main/lifecycle';
 import { cleanupOldUpdates } from '../../desktop/src/main/updater';
+import { moveMcpRegistration } from '../../desktop/src/main/ipc/settings';
 import { EVENT_CHANNELS, INVOKE_CHANNELS, isInvokeChannel } from '../../desktop/src/shared/channels';
 import { encodeBin, encodeJson, FrameDecoder, type Frame } from './frame';
 import { createTauriHost, MAIN_WINDOW } from './host-tauri';
@@ -108,4 +109,8 @@ void (async () => {
   installAgentApk().catch((e) => log('에이전트 APK 복사 실패', e));
   cleanupOldUpdates().catch(() => undefined);
   out.json({ t: 'ready', channels: INVOKE_CHANNELS, events: EVENT_CHANNELS });
+  // 옛 Electron 앱 경로로 등록된 MCP 를 묶은 node 로 다시 등록한다(설계서 「MCP 서버 실행 경로」). 화면은 기다리지 않는다
+  moveMcpRegistration()
+    .then((moved) => moved && log('MCP 를 새 앱 경로로 다시 등록했습니다'))
+    .catch((e) => log('MCP 다시 등록 실패', e));
 })();

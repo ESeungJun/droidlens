@@ -284,6 +284,11 @@ export const api = {
   /** 껍데기(Tauri)의 기능 처리기가 다시 떴을 때 / 다시 띄우지 못했을 때 */
   onSidecarRestarted: (fn: () => void) => window.dl.on('sidecar:restarted', () => fn()),
   onSidecarFailed: (fn: () => void) => window.dl.on('sidecar:failed', () => fn()),
+  /** 설정 파일에 저장된 화면 언어. 없으면 null */
+  langGet: () => call<'ko' | 'en' | 'system' | null>('langGet'),
+  setLang: (l: 'ko' | 'en' | 'system') => call<void>('setLang', l),
+  /** Tauri 앱이 옛 Electron 앱 경로로 등록된 MCP 를 다시 등록했을 때 */
+  onMcpMigrated: (fn: () => void) => window.dl.on('mcp:migrated', () => fn()),
   integration: () => call<Integration>('integration'),
   registerMcp: () => call<string>('registerMcp'),
   setClaudeConfigDir: (p: string) => call<void>('setClaudeConfigDir', p),
