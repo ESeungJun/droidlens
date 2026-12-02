@@ -1,30 +1,15 @@
 import { app, BrowserWindow } from 'electron';
-import { existsSync } from 'node:fs';
-import { copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import * as dl from '@droidlens/core';
-import { stopChat } from './chat';
-import { stopQa } from './qa';
-import { debug, handle, readConfig, resourcePath } from './context';
+import { debug, readConfig } from './context';
 import { isThemeSource, setHost } from './host';
 import { electronHost, mainWindow, setMainWindow, windowBackground } from './host-electron';
-import * as appIpc from './ipc/app';
-import * as chatIpc from './ipc/chat';
-import * as deviceIpc from './ipc/device';
-import * as filesIpc from './ipc/files';
-import * as graphIpc from './ipc/graph';
-import * as logcatIpc from './ipc/logcat';
-import * as mirrorIpc from './ipc/mirror';
-import * as qaIpc from './ipc/qa';
-import * as recordIpc from './ipc/record';
-import * as scriptIpc from './ipc/script';
-import * as sdkIpc from './ipc/sdk';
-import * as settingsIpc from './ipc/settings';
+import { flushGraphs, installAgentApk, registerAll, stopAll } from './lifecycle';
 import { checkForUpdate, cleanupOldUpdates, installUpdate } from './updater';
 
 /**
  * main 프로세스 입구: 창 만들기·수명 주기·IPC 등록·종료 정리.
- * 렌더러가 부르는 채널은 기능별로 ipc/*.ts 에 있다 (preload/index.ts 의 INVOKE 목록에도 넣어야 화면에서 부를 수 있다).
+ * 렌더러가 부르는 채널은 기능별로 ipc/*.ts 에 있다 (shared/channels.ts 의 목록에도 넣어야 화면에서 부를 수 있다).
+ * 처리기 등록·시작·종료 순서는 Tauri sidecar 와 같이 쓰는 lifecycle.ts.
  * 공용 도구(handle·send·dev·adb·입력 순서·경로·설정 파일)는 context.ts.
  * 처리기는 electron 을 직접 쓰지 않고 Host(host.ts)를 거친다. 이 파일과 host-electron.ts 만 Electron 을 안다 (#190).
  */
@@ -74,21 +59,11 @@ function createWindow(): void {
 }
 
 // ---------- IPC 등록 ----------
-for (const m of [deviceIpc, mirrorIpc, recordIpc, appIpc, logcatIpc, graphIpc, sdkIpc, scriptIpc, chatIpc, filesIpc, settingsIpc, qaIpc]) m.register(handle);
-
-/** 번들된 에이전트 APK를 ~/.droidlens/agent로 복사해 MCP 서버(별도 프로세스)도 쓸 수 있게 한다 */
-async function installAgentApk(): Promise<void> {
-  const src = app.isPackaged
-    ? resourcePath('agent', 'droidlens-agent.apk')
-    : resourcePath('android', 'agent', 'build', 'outputs', 'apk', 'release', 'agent-release.apk');
-  if (!existsSync(src)) return;
-  const dir = await dl.ensureDir('agent');
-  await copyFile(src, join(dir, 'droidlens-agent.apk'));
-}
+registerAll();
 
 app.whenReady().then(async () => {
   const { theme } = await readConfig().catch(() => ({}) as Record<string, unknown>);
-  if (isThemeSource(theme)) electronHost.setTheme(theme);
+  if (isThemeSource(theme)) await electronHost.setTheme(theme);
   installAgentApk().catch(() => undefined);
   cleanupOldUpdates().catch(() => undefined);
   // 개발용 자가 테스트: DROIDLENS_FAKE_VERSION=0.0.1 DROIDLENS_UPDATE_SELFTEST=1 로 실행하면 확인 창 없이 최신 릴리스로 교체
@@ -102,24 +77,14 @@ app.whenReady().then(async () => {
   }
   createWindow();
 });
-/**
- * 앱이 끝날 때 띄워 둔 외부 프로세스(claude·adb logcat·scrcpy·screenrecord)를 모두 정리한다.
- * 창을 닫을 때뿐 아니라 Cmd+Q·업데이트 설치(app.quit)로 끝날 때도 거치도록 will-quit 에서 한다
- */
-function stopAll(): void {
-  stopChat();
-  stopQa();
-  logcatIpc.stop();
-  mirrorIpc.stop();
-  recordIpc.stop();
-}
+// 앱이 끝날 때 띄워 둔 외부 프로세스를 모두 정리한다. Cmd+Q·업데이트 설치(app.quit)로 끝날 때도 거치도록 will-quit 에서 한다
 app.on('will-quit', stopAll);
-// 화면 그래프는 저장을 잠깐 미뤄 두므로(saveSoon) 끝나기 전에 한 번 쓴다. 비동기라 종료를 한 번 미루고, 멈춰도 2초 뒤엔 끝낸다
+// 화면 그래프 저장이 비동기라 종료를 한 번 미루고, 멈춰도 2초 뒤엔 끝낸다
 let graphsFlushed = false;
 app.on('before-quit', (e) => {
   if (graphsFlushed) return;
   e.preventDefault();
   graphsFlushed = true;
-  void Promise.race([dl.ScreenGraph.flushAll(), new Promise((r) => setTimeout(r, 2000))]).finally(() => app.quit());
+  void flushGraphs().finally(() => app.quit());
 });
 app.on('window-all-closed', () => app.quit());

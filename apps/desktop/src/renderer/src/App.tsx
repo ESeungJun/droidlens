@@ -291,8 +291,8 @@ export function App() {
   return (
     <AppCtx.Provider value={ctx}>
       <div className="app">
-        <header className="topbar">
-          <span className="brand">
+        <header className="topbar" data-tauri-drag-region>
+          <span className="brand" data-tauri-drag-region>
             Droid<em>Lens</em>
           </span>
           <select
@@ -348,7 +348,7 @@ export function App() {
               {agentBusy ? t('에이전트 준비 중…') : agent?.running ? t('⚡ 에이전트') : t('에이전트 꺼짐')}
             </button>
           )}
-          <div className="spacer" />
+          <div className="spacer" data-tauri-drag-region />
           {tab !== 'qa' && qa.confirms.length > 0 ? (
             <button className="pill warn-pill" style={{ cursor: 'pointer' }} onClick={() => openTab('qa')} title={t('QA 실행이 사용자 확인을 기다립니다')}>
               ⚠ {t('QA 확인 요청 {n}', { n: qa.confirms.length })}

@@ -1,0 +1,21 @@
+{
+  "name": "@droidlens/desktop-tauri",
+  "version": "0.16.1",
+  "private": true,
+  "description": "DroidLens desktop (Tauri 껍데기, #190)",
+  "type": "module",
+  "scripts": {
+    "build:sidecar": "node sidecar/build.mjs",
+    "prepare:res": "node scripts/prepare-resources.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@droidlens/core": "workspace:*",
+    "@types/node": "^22.10.0",
+    "esbuild": "0.25.12",
+    "typescript": "~5.9.3"
+  },
+  "author": "ESeungJun",
+  "homepage": "https://github.com/ESeungJun/droidlens"
+}

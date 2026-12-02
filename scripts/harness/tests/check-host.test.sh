@@ -69,5 +69,9 @@ check "14: 다른 객체의 .send·.handle 은 채널로 세지 않음" 'run >/d
 reset; ok_tree; rm "$work/$D/shared/channels.ts"
 check "채널 목록 파일이 없으면 실패" '! run >/dev/null'
 
+# #190: 목록을 as const 로 좁히고 아래에 판정 함수가 붙어도 목록만 읽는다
+reset; ok_tree; put $D/shared/channels.ts "export const INVOKE_CHANNELS = [\n  'devices', 'tap',\n  'setTheme',\n] as const;\nexport type InvokeChannel = (typeof INVOKE_CHANNELS)[number];\nexport const EVENT_CHANNELS = [\n  'logcat', 'qa:event',\n] as const;\nconst invokeSet = new Set(['devices']);\n"
+check "14: as const 목록과 뒤따르는 도움 줄은 목록으로 세지 않음" 'run >/dev/null'
+
 echo "check-host 시험: 통과 $pass, 실패 $fail"
 [ "$fail" -eq 0 ]

@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import * as dl from '@droidlens/core';
 import { host } from './host';
+import type { EventChannel, InvokeChannel } from '../shared/channels';
 
 /**
  * main 프로세스의 공용 도구. 기능별 IPC 파일(ipc/*.ts)과 index.ts 가 함께 쓴다.
@@ -19,14 +20,14 @@ export const dev = (serial: string) => adbInstance.device(serial);
 
 // ---------- 렌더러로 보내기 ----------
 export const debug = process.env.DROIDLENS_DEBUG ? (...a: unknown[]) => console.log('[droidlens]', ...a) : () => undefined;
-export const send = (channel: string, payload: unknown) => {
+export const send = (channel: EventChannel, payload: unknown) => {
   // 디버그가 꺼져 있을 때는 직렬화하지 않는다 (logcat 묶음·대화 이벤트마다 JSON.stringify 가 한 번씩 더 돌았다)
   if (process.env.DROIDLENS_DEBUG && channel !== 'mirror:packet') debug('send', channel, JSON.stringify(payload)?.slice(0, 200));
   host().send(channel, payload);
 };
 
 // ---------- IPC 등록 ----------
-export type Handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => Promise<R>) => void;
+export type Handle = <A extends unknown[], R>(channel: InvokeChannel, fn: (...args: A) => Promise<R>) => void;
 
 /** 핸들러 에러를 { error } 로 감싸 렌더러가 메시지를 보여줄 수 있게 한다 */
 export const handle: Handle = (channel, fn) => {

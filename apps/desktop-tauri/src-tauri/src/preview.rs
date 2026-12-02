@@ -1,0 +1,144 @@
+//! 단계별 리포트 미리보기 창 (#98, #190). Electron 의 sandbox 미리보기 창과 같은 일을 한다.
+//! - 파일은 report:// 사용자 프로토콜로만 내주고, openPreview 때 읽어 둔 내용만 내준다(그 뒤 파일을 바꿔치기해도 안 바뀜).
+//! - 응답에 CSP 를 붙여 리포트 안 스크립트가 밖으로 요청하거나 다른 주소를 띄우지 못하게 한다.
+//! - 이 창에는 권한(capability)이 없어 앱 명령을 부를 수 없다. dl_invoke 도 창 label 로 한 번 더 거른다.
+//! - 다른 주소로 가거나 새 창을 열려 하면 막고, https 링크만 기본 브라우저로 넘긴다.
+
+use crate::host::is_external_url;
+use std::borrow::Cow;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use tauri::http::{header, Request, Response, StatusCode};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, Url, WebviewUrl, WebviewWindowBuilder};
+
+pub const PREVIEW_WINDOW: &str = "preview";
+pub const SCHEME: &str = "report";
+
+/// 지금 미리보기로 내줄 파일 하나: (URL 경로 조각, 열 때 읽어 둔 내용)
+#[derive(Default)]
+pub struct PreviewFile(Mutex<Option<(String, Arc<Vec<u8>>)>>);
+
+/// 미리볼 파일 크기 상한. 리포트는 캡처를 data: 로 품어 수십 MB 까지 간다
+const MAX_PREVIEW: u64 = 256 * 1024 * 1024;
+
+/// 리포트는 한 파일(캡처는 data:, 스타일·스크립트는 안에 적힘)이라 밖으로 나갈 일이 없다
+const CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+
+/// Windows 의 WebView2 는 사용자 프로토콜을 http://<scheme>.localhost 로 연다
+fn origin() -> &'static str {
+    if cfg!(windows) {
+        "http://report.localhost/"
+    } else {
+        "report://localhost/"
+    }
+}
+
+fn is_preview_url(u: &Url) -> bool {
+    if cfg!(windows) {
+        u.scheme() == "http" && u.host_str() == Some("report.localhost")
+    } else {
+        u.scheme() == SCHEME
+    }
+}
+
+fn open_outside(u: &Url) {
+    if is_external_url(u.as_str()) {
+        let _ = tauri_plugin_opener::open_url(u.as_str(), None::<&str>);
+    }
+}
+
+pub fn open(app: &AppHandle, file: &Path) -> Result<(), String> {
+    let file = file.canonicalize().map_err(|e| format!("미리볼 파일이 없습니다: {e}"))?;
+    if !file.is_file() || file.extension().and_then(|e| e.to_str()) != Some("html") {
+        return Err("html 파일만 미리볼 수 있습니다".into());
+    }
+    let name = urlencode(file.file_name().and_then(|n| n.to_str()).ok_or("파일 이름을 읽지 못했습니다")?);
+    if file.metadata().map(|m| m.len()).unwrap_or(0) > MAX_PREVIEW {
+        return Err("파일이 너무 커서 미리볼 수 없습니다".into());
+    }
+    let body = std::fs::read(&file).map_err(|e| format!("미리볼 파일을 읽지 못했습니다: {e}"))?;
+    let url = Url::parse(origin()).and_then(|o| o.join(&name)).map_err(|e| e.to_string())?;
+    *app.state::<PreviewFile>().0.lock().unwrap() = Some((name, Arc::new(body)));
+    if let Some(w) = app.get_webview_window(PREVIEW_WINDOW) {
+        w.navigate(url).map_err(|e| e.to_string())?;
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, PREVIEW_WINDOW, WebviewUrl::CustomProtocol(url))
+        .title("DroidLens")
+        .inner_size(1100.0, 900.0)
+        .on_navigation(|u| {
+            if is_preview_url(u) {
+                return true;
+            }
+            open_outside(u);
+            false
+        })
+        .on_new_window(|u, _| {
+            open_outside(&u);
+            NewWindowResponse::Deny
+        })
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// report:// 요청 처리. 등록한 파일 이름과 같은 경로만 내주고 나머지는 404
+pub fn protocol<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let held = ctx.app_handle().state::<PreviewFile>().0.lock().unwrap().clone();
+    respond(held.as_ref(), req.uri().path())
+}
+
+fn respond(held: Option<&(String, Arc<Vec<u8>>)>, path: &str) -> Response<Cow<'static, [u8]>> {
+    match held {
+        Some((name, body)) if path.trim_start_matches('/') == name => Response::builder()
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header("X-Content-Type-Options", "nosniff")
+            .header(header::CONTENT_SECURITY_POLICY, CSP)
+            .body(Cow::Owned(body.as_ref().clone()))
+            .unwrap(),
+        _ => Response::builder().status(StatusCode::NOT_FOUND).body(Cow::Borrowed(&[][..])).unwrap(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 파일_이름은_경로_조각으로_인코딩한다() {
+        assert_eq!(urlencode("steps.html"), "steps.html");
+        assert_eq!(urlencode("단계 1.html"), "%EB%8B%A8%EA%B3%84%201.html");
+        assert_eq!(urlencode("../x"), "..%2Fx");
+    }
+
+    #[test]
+    fn 열_때_읽어_둔_내용만_csp_와_함께_내준다() {
+        let held = ("steps.html".to_string(), Arc::new(b"<html>1</html>".to_vec()));
+        let r = respond(Some(&held), "/steps.html");
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.body().as_ref(), b"<html>1</html>");
+        let csp = r.headers().get(header::CONTENT_SECURITY_POLICY).unwrap().to_str().unwrap();
+        assert!(csp.contains("default-src 'none'") && csp.contains("connect-src 'none'") && csp.contains("img-src data:"));
+        assert_eq!(respond(Some(&held), "/other.html").status(), StatusCode::NOT_FOUND);
+        assert_eq!(respond(Some(&held), "/../steps.html").status(), StatusCode::NOT_FOUND);
+        assert_eq!(respond(None, "/steps.html").status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn 미리보기_주소만_창_안에서_연다() {
+        assert!(is_preview_url(&Url::parse(origin()).unwrap().join("steps.html").unwrap()));
+        assert!(!is_preview_url(&Url::parse("https://example.com").unwrap()));
+        assert!(!is_preview_url(&Url::parse("file:///etc/passwd").unwrap()));
+    }
+}
