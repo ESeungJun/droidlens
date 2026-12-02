@@ -6,7 +6,7 @@ import vm from 'node:vm';
 
 const code = readFileSync(new URL('../src-tauri/src/init.js', import.meta.url), 'utf8');
 
-function boot() {
+function boot({ shell = 'ready' } = {}) {
   const calls = [];
   let emit = null;
   let listens = 0;
@@ -20,7 +20,7 @@ function boot() {
   }
   const window = {
     __TAURI__: {
-      core: { Channel, invoke: async (cmd, a) => (calls.push({ cmd, ...a }), { ok: true }) },
+      core: { Channel, invoke: async (cmd, a) => (calls.push({ cmd, ...a }), cmd === 'dl_events' ? shell : { ok: true }) },
       event: { listen: (name, cb) => { listens++; if (name === 'dl-ev') emit = (ev, payload) => cb({ payload: { ev, payload } }); return Promise.resolve(() => {}); } },
     },
   };
@@ -141,4 +141,68 @@ test('오래 묵은 이벤트(10초 넘음)는 늦게 붙는 쪽에 넘기지 �
   dl.on('logcat', (p) => got.push(p));
   await tick();
   assert.deepEqual(got, ['fresh']);
+});
+
+// ── PR #195 리뷰 지적(재현 A·B·C)과 상태 조회 ──
+
+test('듣는 쪽 없는 채널이 100칸을 채워도 10초 지나면 다른 채널 이벤트를 받는다', async () => {
+  const { dl, emit, clock } = boot();
+  for (let i = 0; i < 100; i++) emit('progress', { i });
+  clock.now = 60_000;
+  emit('sidecar:failed', null);
+  const got = [];
+  dl.on('sidecar:failed', () => got.push(1));
+  await tick();
+  assert.equal(got.length, 1);
+});
+
+test('바이트 이벤트(미러 조각)는 듣는 쪽이 없으면 모아 두지 않고 버린다', async () => {
+  const { dl, sendBin } = boot();
+  const off = dl.on('mirror:packet', () => {});
+  off();
+  for (let i = 0; i < 100; i++) sendBin({ t: 'ev', ev: 'mirror:packet', payload: { id: 1 } }, new Uint8Array(1000));
+  const got = [];
+  dl.on('mirror:packet', (p) => got.push(p));
+  await tick();
+  assert.equal(got.length, 0);
+});
+
+test('붙자마자 떨어지면 모아 둔 이벤트는 다음에 붙는 쪽이 받는다', async () => {
+  const { dl, emit } = boot();
+  emit('qa:event', { a: 1 });
+  const off = dl.on('qa:event', () => {});
+  off();
+  await tick();
+  const got = [];
+  dl.on('qa:event', (p) => got.push(p));
+  await tick();
+  assert.deepEqual(got, [{ a: 1 }]);
+});
+
+test('껍데기가 sidecar 를 못 띄운 상태(failed)면 시작할 때 sidecar:failed 를 넘긴다', async () => {
+  const { dl } = boot({ shell: 'failed' });
+  await tick();
+  const got = [];
+  dl.on('sidecar:failed', (p) => got.push(p));
+  await tick();
+  assert.deepEqual(got, [null]);
+});
+
+test('껍데기가 ready 면 시작할 때 아무것도 넘기지 않는다', async () => {
+  const { dl } = boot({ shell: 'ready' });
+  await tick();
+  const got = [];
+  dl.on('sidecar:failed', (p) => got.push(p));
+  await tick();
+  assert.deepEqual(got, []);
+});
+
+test('Rust 가 sidecar 틀 본문을 그대로 넘겨 메타에 t 가 섞여 있어도 읽는다', () => {
+  const { dl, sendBin } = boot();
+  const got = [];
+  dl.on('mirror:packet', (p) => got.push(p));
+  sendBin({ t: 'ev', ev: 'mirror:packet', payload: { id: 4, key: false, pts: 1 } }, new Uint8Array([7, 8]));
+  assert.equal(got.length, 1);
+  assert.equal(got[0].id, 4);
+  assert.deepEqual([...got[0].data], [7, 8]);
 });

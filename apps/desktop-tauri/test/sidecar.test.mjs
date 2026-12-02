@@ -145,3 +145,24 @@ test('sidecar 로그는 상한을 넘으면 .1 로 밀고, 디버그 줄은 debu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('sidecar 바이너리 이벤트 틀 본문을 Rust 가 그대로 넘기면 init.js 가 미러 조각으로 푼다', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const code = readFileSync(here + '../src-tauri/src/init.js', 'utf8');
+  const channels = [];
+  class Channel { constructor() { channels.push(this); } }
+  const window = { __TAURI__: { core: { Channel, invoke: async () => 'ready' }, event: { listen: () => Promise.resolve(() => {}) } } };
+  vm.runInNewContext(code, { window, queueMicrotask, ArrayBuffer, Uint8Array, DataView, TextDecoder, JSON, Map, Set, Object, String, Promise, Date });
+  const got = [];
+  window.dl.on('mirror:packet', (p) => got.push(p));
+  // host-tauri.ts send 가 만드는 틀 → 머리 5바이트를 뺀 본문(Rust 가 Channel 로 넘기는 것)
+  const bytes = new Uint8Array([0, 0, 0, 1, 0x65, 10, 0]);
+  const framed = F.encodeBin({ t: 'ev', ev: 'mirror:packet', payload: { id: 2, config: false, key: true, pts: 5 } }, bytes);
+  const body = framed.subarray(5);
+  channels[0].onmessage(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength));
+  assert.equal(got.length, 1);
+  assert.equal(got[0].id, 2);
+  assert.equal(got[0].key, true);
+  assert.deepEqual([...got[0].data], [...bytes]);
+});

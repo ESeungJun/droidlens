@@ -71,7 +71,7 @@ export function createTauriHost(out: Outbox, env: NodeJS.ProcessEnv = process.en
       handlers.set(channel, fn);
     },
     send: (channel, payload) => {
-      // 바이트 덩어리를 품은 이벤트(미러 영상 조각)는 바이너리 틀로. 화면까지 잇는 일은 3단계(#190)
+      // 바이트 덩어리를 품은 이벤트(미러 영상 조각)는 바이너리 틀로. Rust 가 이 틀 본문을 그대로 화면 Channel 로 넘긴다(main.rs dl_events, init.js onBin)
       const data = (payload as { data?: unknown } | null)?.data;
       if (data instanceof Uint8Array) out.bin({ t: 'ev', ev: channel, payload: { ...(payload as object), data: undefined } }, data);
       else out.json({ t: 'ev', ev: channel, payload });

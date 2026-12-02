@@ -42,6 +42,17 @@ pub enum State {
     Failed,
 }
 
+impl State {
+    /// 화면(init.js)이 dl_events 답으로 받는 글자
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Starting => "starting",
+            State::Ready => "ready",
+            State::Failed => "failed",
+        }
+    }
+}
+
 /// sidecar 에 넘길 환경 변수. 부모 환경을 통째로 넘기지 않고 이 목록과 DROIDLENS_* 만 넘긴다
 /// (NODE_OPTIONS·NODE_PATH 같은 Node 동작을 바꾸는 값이 섞여 들어오지 않게)
 const ENV_KEEP: &[&str] = &[
@@ -121,16 +132,18 @@ fn encode_checked(v: &Value) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
-/// 바이트를 품은 이벤트(미러 조각)를 화면 Channel 로 보낼 본문으로 만든다: [메타 JSON 길이 4바이트][{ev, payload}][바이트].
-/// init.js 의 onBin 이 이 모양을 푼다. ev 가 없으면 None(버림)
-fn bin_event_body(meta: &Value, bytes: &[u8]) -> Option<Vec<u8>> {
-    let ev = meta.get("ev").and_then(Value::as_str)?;
-    let m = serde_json::to_vec(&json!({"ev": ev, "payload": meta.get("payload").cloned().unwrap_or(Value::Null)})).ok()?;
-    let mut out = Vec::with_capacity(4 + m.len() + bytes.len());
-    out.extend_from_slice(&(m.len() as u32).to_be_bytes());
-    out.extend_from_slice(&m);
-    out.extend_from_slice(bytes);
-    Some(out)
+/// 화면 Channel 로 넘길 바이트 이벤트 하나의 상한. 미러 조각(키 프레임 포함)은 이보다 훨씬 작다.
+/// Channel 대기열·init.js 는 크기로 막지 않으므로 여기서 막는다
+const BIN_EVENT_MAX: usize = 8 * 1024 * 1024;
+
+/// 바이트를 품은 이벤트(미러 조각)를 화면으로 넘길지 판단한다. ev 가 글자여야 하고 본문이 상한 안이어야 한다.
+/// 넘길 때는 sidecar 틀 본문([메타 길이][{t, ev, payload}][바이트])을 그대로 보낸다. init.js 의 onBin 이 이 모양을 푼다
+fn bin_event_check(meta: &Value, body_len: usize) -> Result<(), String> {
+    let ev = meta.get("ev").and_then(Value::as_str).ok_or("ev 가 없는 바이트 이벤트")?;
+    if body_len > BIN_EVENT_MAX {
+        return Err(format!("바이트 이벤트가 너무 큼({ev}, {body_len}바이트)"));
+    }
+    Ok(())
 }
 
 impl Sidecar {
@@ -156,6 +169,11 @@ impl Sidecar {
     /// 메인 창의 바이트 이벤트 Channel 을 바꿔 단다(새로 고침하면 새 Channel 이 온다)
     pub fn set_bin_events(&self, ch: Channel<InvokeResponseBody>) {
         *self.bin_events.lock().unwrap() = Some(ch);
+    }
+
+    /// 지금 상태. 페이지가 늦게 떠서 sidecar:failed 를 놓쳤을 때 화면이 시작하며 물어본다
+    pub fn state(&self) -> State {
+        *self.state.borrow()
     }
 
     /// sidecar 를 띄운다. 실패하면 실패 상태가 되어 화면 호출은 바로 실패한다
@@ -343,11 +361,14 @@ impl Sidecar {
                 Some("quit") => self.app.exit(0),
                 _ => {}
             },
-            Frame::Bin { meta, bytes } => match meta.get("t").and_then(Value::as_str) {
-                Some("res") => self.settle(meta.get("id").and_then(Value::as_u64), Reply::Bin(bytes)),
-                // 바이트를 품은 이벤트(미러 조각)는 JSON 이벤트로 바꾸지 않고 화면이 연 Channel 로 raw 로 보낸다
+            Frame::Bin { meta, mut body, at } => match meta.get("t").and_then(Value::as_str) {
+                Some("res") => self.settle(meta.get("id").and_then(Value::as_u64), Reply::Bin(body.split_off(at))),
+                // 바이트를 품은 이벤트(미러 조각)는 JSON 이벤트로 바꾸지 않고, 받은 본문 그대로 화면이 연 Channel 로 raw 로 보낸다
                 Some("ev") => {
-                    let Some(body) = bin_event_body(&meta, &bytes) else { return };
+                    if let Err(e) = bin_event_check(&meta, body.len()) {
+                        eprintln!("[sidecar] 바이트 이벤트를 버림: {e}");
+                        return;
+                    }
                     if let Some(ch) = self.bin_events.lock().unwrap().as_ref() {
                         let _ = ch.send(InvokeResponseBody::Raw(body));
                     }
@@ -442,15 +463,19 @@ mod tests {
     }
 
     #[test]
-    fn 바이트_이벤트는_메타_길이_메타_바이트_순으로_channel_에_넣는다() {
-        let meta = json!({"t": "ev", "ev": "mirror:packet", "payload": {"id": 3, "key": true, "pts": 9}});
-        let bytes = [0u8, 0, 0, 1, 0x65, 10];
-        let body = bin_event_body(&meta, &bytes).expect("ev 가 있으면 만든다");
-        let ml = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
-        let m: Value = serde_json::from_slice(&body[4..4 + ml]).unwrap();
-        assert_eq!(m, json!({"ev": "mirror:packet", "payload": {"id": 3, "key": true, "pts": 9}}), "t 는 빼고 ev·payload 만");
-        assert_eq!(&body[4 + ml..], &bytes);
-        assert!(bin_event_body(&json!({"t": "ev"}), &bytes).is_none(), "ev 가 없으면 버린다");
-        assert!(bin_event_body(&json!({"t": "ev", "ev": 3}), &bytes).is_none());
+    fn 바이트_이벤트는_ev_가_있고_상한_안일_때만_화면으로_넘긴다() {
+        assert_eq!(bin_event_check(&json!({"t": "ev", "ev": "mirror:packet", "payload": {"id": 3}}), 1000), Ok(()));
+        assert!(bin_event_check(&json!({"t": "ev"}), 10).is_err(), "ev 가 없으면 버린다");
+        assert!(bin_event_check(&json!({"t": "ev", "ev": 3}), 10).is_err());
+        assert_eq!(bin_event_check(&json!({"ev": "mirror:packet"}), BIN_EVENT_MAX), Ok(()));
+        let e = bin_event_check(&json!({"ev": "mirror:packet"}), BIN_EVENT_MAX + 1).unwrap_err();
+        assert!(e.contains("너무 큼"), "{e}");
+    }
+
+    #[test]
+    fn 상태는_화면이_아는_글자로_알린다() {
+        assert_eq!(State::Starting.as_str(), "starting");
+        assert_eq!(State::Ready.as_str(), "ready");
+        assert_eq!(State::Failed.as_str(), "failed");
     }
 }

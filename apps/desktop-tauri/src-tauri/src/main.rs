@@ -34,14 +34,15 @@ async fn dl_invoke(webview: tauri::Webview, sc: tauri::State<'_, Arc<Sidecar>>, 
     })
 }
 
-/// 메인 창이 바이트 이벤트(미러 조각)를 받을 Channel 을 건넨다. init.js 가 시작할 때 한 번 부른다
+/// 메인 창이 바이트 이벤트(미러 조각)를 받을 Channel 을 건넨다. init.js 가 시작할 때 한 번 부른다.
+/// 답은 지금 sidecar 상태(starting·ready·failed). 페이지가 뜨기 전에 실패했으면 화면이 이 답으로 실패 안내를 띄운다
 #[tauri::command]
-fn dl_events(webview: tauri::Webview, sc: tauri::State<'_, Arc<Sidecar>>, channel: Channel<InvokeResponseBody>) -> Result<(), String> {
+fn dl_events(webview: tauri::Webview, sc: tauri::State<'_, Arc<Sidecar>>, channel: Channel<InvokeResponseBody>) -> Result<&'static str, String> {
     if webview.label() != MAIN_WINDOW {
         return Err("허용되지 않은 창에서 온 호출입니다".into());
     }
     sc.set_bin_events(channel);
-    Ok(())
+    Ok(sc.state().as_str())
 }
 
 /// 화면이 기대하는 window.dl 모양(Electron preload 와 같음). 메인 창에만 넣는다. 시험: test/init.test.mjs
