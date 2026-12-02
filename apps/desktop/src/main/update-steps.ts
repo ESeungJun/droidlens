@@ -112,3 +112,45 @@ export function winInstall(o: { shell: ShellKind; file: string; pids: number[]; 
     `if (-not $p -or $p.ExitCode -ne 0) { Start-Process -FilePath ${psq(o.relaunch)} }`;
   return { cmd: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command] };
 }
+
+/** 버전 문자열을 숫자 세 자리로 (앞의 v 와 - 뒤 프리릴리스는 뗀다). 숫자가 아니면 undefined */
+function parts(v: string): number[] | undefined {
+  const p = v.replace(/^v/, '').split('-')[0].split('.').slice(0, 3).map((x) => (/^\d+$/.test(x) ? Number(x) : NaN));
+  while (p.length < 3) p.push(0);
+  return p.some(Number.isNaN) ? undefined : p;
+}
+
+/** 버전 a 가 b 보다 새것인지. 세 자리 숫자만 견주고, 어느 쪽이든 숫자가 아니면 새것이 아닌 것으로 본다 */
+export function newer(a: string, b: string): boolean {
+  const pa = parts(a);
+  const pb = parts(b);
+  if (!pa || !pb) return false;
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] > pb[i];
+  return false;
+}
+
+/**
+ * 마지막 Electron 안내판 (#190 5단계). Electron 은 0.17.x 라인까지이고 Tauri 첫 버전은 0.18.0 이상이다.
+ * 0.17.x 핫픽스는 평소처럼 업데이트하고, 그보다 높은 라인이 나오면 설치하지 않고 새 앱을 내려받으라는 띠를 띄운다.
+ * 6단계에서 Electron 을 지우면 이 장치도 함께 지운다
+ */
+export const FAREWELL_LINE = '0.17';
+export const FAREWELL_FALLBACK_URL = 'https://github.com/ESeungJun/droidlens/releases/latest';
+const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
+
+export const FAREWELL_BLOCK = '새 DroidLens 는 내려받아 설치해 주세요';
+export const WIN_SELF_UPDATE_OFF = 'Windows 는 이 버전부터 자동 설치를 하지 않아요. 새 DroidLens 를 내려받아 주세요';
+
+/** Electron 껍데기에서 띠를 띄울지, 자동 설치를 막을지. Tauri 껍데기는 해당 없음 */
+export function farewellPlan(o: { shell: ShellKind; platform: string; current: string; latest: string; line?: string }): {
+  banner?: { url: string; os: 'win' | 'mac' };
+  block?: string;
+} {
+  if (o.shell !== 'electron') return {};
+  const beyond = newer(o.latest, `${o.line ?? FAREWELL_LINE}.999999`);
+  const available = newer(o.latest, o.current);
+  const url = VERSION.test(o.latest) ? `https://github.com/ESeungJun/droidlens/releases/tag/v${o.latest}` : FAREWELL_FALLBACK_URL;
+  const banner = beyond && available ? { url, os: o.platform === 'win32' ? ('win' as const) : ('mac' as const) } : undefined;
+  const block = beyond ? FAREWELL_BLOCK : o.platform === 'win32' ? WIN_SELF_UPDATE_OFF : undefined;
+  return { ...(banner && { banner }), ...(block && { block }) };
+}

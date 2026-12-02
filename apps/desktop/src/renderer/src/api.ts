@@ -60,6 +60,8 @@ export interface UpdateInfo {
   url: string;
   canInstall: boolean;
   reason?: string;
+  /** 마지막 Electron 안내판: 새 앱(Tauri) 릴리스 페이지 (#190 5단계) */
+  farewell?: { url: string; os: 'win' | 'mac' };
 }
 
 export interface AgentStatus {

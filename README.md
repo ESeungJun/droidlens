@@ -34,7 +34,7 @@ DroidLens aims to replace Meta's [Flipper](https://github.com/facebook/flipper) 
 
 ## Installation
 
-**macOS · Linux — one line in Terminal** (installs or updates to the latest version; on macOS it opens without any Gatekeeper warning):
+**macOS — one line in Terminal** (installs or updates to the latest version; on macOS it opens without any Gatekeeper warning):
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ESeungJun/droidlens/master/scripts/install.sh | bash
 ```
@@ -47,7 +47,6 @@ Or download **just one installer** for your OS from [Releases](https://github.co
 | macOS (Intel) | `DroidLens-x.y.z-mac-x64.dmg` |
 | Windows (x64) | `DroidLens-x.y.z-win-x64.exe` |
 | Windows (ARM) | `DroidLens-x.y.z-win-arm64.exe` |
-| Linux | `DroidLens-x.y.z-linux-x86_64.AppImage` |
 
 **First launch on macOS (downloaded .dmg)**: the app is signed and notarized by Apple, so just move it to Applications and open it. (0.8.3 and older weren't notarized and need **Open Anyway** in **System Settings → Privacy & Security** or `xattr -dr com.apple.quarantine /Applications/DroidLens.app`.)
 **First launch on Windows**: if SmartScreen warns you, click "More info → Run anyway".
@@ -95,8 +94,8 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts — use the same release tag as the DroidLens app (network mocks need v0.10.0+)
 dependencies {
-    debugImplementation("com.github.ESeungJun.droidlens:sdk:v0.16.1")
-    releaseImplementation("com.github.ESeungJun.droidlens:sdk-noop:v0.16.1")
+    debugImplementation("com.github.ESeungJun.droidlens:sdk:v0.17.0")
+    releaseImplementation("com.github.ESeungJun.droidlens:sdk-noop:v0.17.0")
 }
 
 // Network inspector (if you use OkHttp)
@@ -302,7 +301,7 @@ Every commit (and PR title, which becomes the merge commit title) uses [Conventi
 
 `pnpm install` installs a `commit-msg` hook (`.githooks/`) that rejects commits without a prefix, and CI checks pushed commits and PR titles.
 
-Pushing a `v*` tag makes GitHub Actions build installers for macOS (arm64/x64), Windows (x64/arm64), and Linux and upload them to Releases. See the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md).
+Pushing a `v*` tag makes GitHub Actions build installers for macOS (arm64/x64) and Windows (x64/arm64) and upload them to Releases. See the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 

@@ -242,3 +242,76 @@ test('sidecar 확인: ready 뒤 stdin 을 닫아도 끝나지 않으면 시간 �
   const ok = run('sidecar-ok.mjs');
   assert.equal(ok.status, 0, ok.stderr);
 });
+
+// 마지막 Electron 안내판 (#190 5단계)
+test('버전 비교는 앞의 v 와 - 뒤 프리릴리스를 떼고 숫자 세 자리만 본다', () => {
+  assert.equal(U.newer('0.17.1', '0.17.0'), true);
+  assert.equal(U.newer('0.18.0', '0.17.0'), true);
+  assert.equal(U.newer('v1.0.0', '0.17.0'), true);
+  assert.equal(U.newer('0.17.0', '0.17.0'), false);
+  assert.equal(U.newer('0.16.9', '0.17.0'), false);
+  assert.equal(U.newer('0.17.10', '0.17.9'), true);
+  // 프리릴리스 경계: 같은 세 자리면 새것이 아니다
+  assert.equal(U.newer('0.17.0-rc.1', '0.17.0'), false);
+  assert.equal(U.newer('0.17.0', '0.17.0-rc.1'), false);
+  assert.equal(U.newer('0.18.0-rc.1', '0.18.0'), false);
+  assert.equal(U.newer('0.17.1-rc.1', '0.17.0'), true);
+  assert.equal(U.newer('0.18.0-rc.1', '0.17.0'), true);
+  assert.equal(U.newer('0.17.0.1', '0.17.0'), false);
+  // 숫자가 아닌 태그는 무시한다
+  assert.equal(U.newer('abc', '0.17.0'), false);
+  assert.equal(U.newer('0.x.0', '0.17.0'), false);
+  assert.equal(U.newer('0.18.0', 'abc'), false);
+});
+
+const plan = (o) => U.farewellPlan({ shell: 'electron', platform: 'darwin', ...o });
+const page = (v) => `https://github.com/ESeungJun/droidlens/releases/tag/v${v}`;
+
+test('안내판 상한은 Electron 마지막 minor 라인(0.17)이다', () => {
+  assert.equal(U.FAREWELL_LINE, '0.17');
+  // 0.17.x 핫픽스는 띠 없이 평소처럼 업데이트한다
+  for (const [current, latest] of [['0.17.0', '0.17.1'], ['0.17.1', '0.17.1'], ['0.17.0', '0.17.0'], ['0.16.1', '0.17.0']]) {
+    const p = plan({ current, latest });
+    assert.equal(p.banner, undefined, `${current}→${latest}`);
+    assert.equal(p.block, undefined, `${current}→${latest}`);
+  }
+});
+
+test('Electron 에서 0.18.0 이상이 나오면 띠를 띄우고 자동 설치를 막는다', () => {
+  for (const current of ['0.17.0', '0.17.1']) {
+    const p = plan({ current, latest: '0.18.0' });
+    assert.deepEqual(p.banner, { url: page('0.18.0'), os: 'mac' }, current);
+    assert.ok(p.block, current);
+  }
+  assert.deepEqual(plan({ current: '0.17.0', latest: '1.0.0' }).banner, { url: page('1.0.0'), os: 'mac' });
+});
+
+test('띠는 새 버전이 있을 때(available)만 싣는다', () => {
+  // 지금 버전이 더 높거나 같으면 띠가 없다
+  assert.equal(plan({ current: '0.18.0', latest: '0.18.0' }).banner, undefined);
+  assert.equal(plan({ current: '0.19.0', latest: '0.18.0' }).banner, undefined);
+});
+
+test('Electron Windows 는 이 버전부터 자동 설치를 하지 않고, 띠는 Windows 문구로 싣는다', () => {
+  const p = U.farewellPlan({ shell: 'electron', platform: 'win32', current: '0.17.0', latest: '0.17.1' });
+  assert.equal(p.banner, undefined);
+  assert.ok(p.block);
+  const q = U.farewellPlan({ shell: 'electron', platform: 'win32', current: '0.17.0', latest: '0.18.0' });
+  assert.deepEqual(q.banner, { url: page('0.18.0'), os: 'win' });
+  assert.ok(q.block);
+});
+
+test('Tauri 껍데기에서는 안내판도 상한도 걸지 않는다', () => {
+  for (const platform of ['darwin', 'win32']) {
+    assert.deepEqual(U.farewellPlan({ shell: 'tauri', platform, current: '0.17.0', latest: '0.18.0' }), {});
+  }
+});
+
+test('띠 버튼 주소는 검증한 버전으로 직접 만들고, 형식이 다르면 최신 릴리스 페이지로 바꾼다', () => {
+  assert.deepEqual(plan({ current: '0.17.0', latest: '0.18.0-rc.1' }).banner, { url: page('0.18.0-rc.1'), os: 'mac' });
+  const latestPage = 'https://github.com/ESeungJun/droidlens/releases/latest';
+  for (const latest of ['0.18.0/../../evil', '0.18.0-..', '0.18.0?x=1', '0.18.0#a', '0.18.0-rc/1']) {
+    const b = plan({ current: '0.17.0', latest }).banner;
+    if (b) assert.equal(b.url, latestPage, latest);
+  }
+});

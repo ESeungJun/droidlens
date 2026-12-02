@@ -15,7 +15,7 @@ import { PerfTab } from './tabs/PerfTab';
 import { AppDataTab } from './tabs/AppDataTab';
 import { ChatPanel } from './ChatPanel';
 import { DeviceSetup } from './DeviceSetup';
-import { UpdateButton, useUpdater } from './Updater';
+import { FarewellBanner, UpdateButton, useUpdater } from './Updater';
 import { useT } from './i18n';
 
 interface Ctx {
@@ -526,6 +526,7 @@ export function App() {
           </main>
           {chatOpen && <ChatPanel onClose={() => setChatOpen(false)} />}
         </div>
+        <FarewellBanner u={updater} />
         {shellFailed && (
           <div className="shell-alert" role="alert">
             <strong>{t('기능 처리기가 멈췄어요. 앱을 다시 시작해 주세요.')}</strong>

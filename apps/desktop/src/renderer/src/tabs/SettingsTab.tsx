@@ -232,7 +232,9 @@ Linux   sudo apt install adb`}
             )}
           </div>
           <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
-            {updater.info?.available && (
+            {updater.info?.farewell ? (
+              <button className="btn primary" onClick={() => api.openExternal(updater.info!.farewell!.url)}>{t('내려받기 페이지 열기')}</button>
+            ) : updater.info?.available && (
               <button className="btn primary" disabled={!!updater.progress} onClick={updater.install}>⬆ {t('{version} 설치하고 다시 시작', { version: updater.info.latest })}</button>
             )}
             <button className="btn" disabled={updater.checking} onClick={updater.check}>{t('새 버전 확인')}</button>
