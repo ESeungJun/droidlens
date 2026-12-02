@@ -49,7 +49,7 @@ jobs:
 
   # Tauri 껍데기 Rust(#190): clippy 경고 0 과 단위 시험. 앱 묶기·서명은 배포 단계(4단계)에서 한다
   tauri:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
