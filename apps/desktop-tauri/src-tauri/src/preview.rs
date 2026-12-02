@@ -8,6 +8,7 @@ use crate::host::is_external_url;
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use tokio::io::AsyncReadExt;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, Url, WebviewUrl, WebviewWindowBuilder};
@@ -48,16 +49,31 @@ fn open_outside(u: &Url) {
     }
 }
 
-pub fn open(app: &AppHandle, file: &Path) -> Result<(), String> {
-    let file = file.canonicalize().map_err(|e| format!("미리볼 파일이 없습니다: {e}"))?;
-    if !file.is_file() || file.extension().and_then(|e| e.to_str()) != Some("html") {
+/// 미리볼 파일을 읽는다(비동기, 화면 호출을 처리하는 스레드를 막지 않게). html 만, max 바이트까지.
+/// 돌려주는 것: (URL 경로 조각, 내용)
+async fn load(file: &Path, max: u64) -> Result<(String, Vec<u8>), String> {
+    let file = tokio::fs::canonicalize(file).await.map_err(|e| format!("미리볼 파일이 없습니다: {e}"))?;
+    let meta = tokio::fs::metadata(&file).await.map_err(|e| format!("미리볼 파일이 없습니다: {e}"))?;
+    if !meta.is_file() || file.extension().and_then(|e| e.to_str()) != Some("html") {
         return Err("html 파일만 미리볼 수 있습니다".into());
     }
     let name = urlencode(file.file_name().and_then(|n| n.to_str()).ok_or("파일 이름을 읽지 못했습니다")?);
-    if file.metadata().map(|m| m.len()).unwrap_or(0) > MAX_PREVIEW {
-        return Err("파일이 너무 커서 미리볼 수 없습니다".into());
+    let too_big = || "파일이 너무 커서 미리볼 수 없습니다".to_string();
+    if meta.len() > max {
+        return Err(too_big());
     }
-    let body = std::fs::read(&file).map_err(|e| format!("미리볼 파일을 읽지 못했습니다: {e}"))?;
+    // 크기를 본 뒤 파일이 자라도 상한까지만 읽는다
+    let f = tokio::fs::File::open(&file).await.map_err(|e| format!("미리볼 파일을 읽지 못했습니다: {e}"))?;
+    let mut body = Vec::with_capacity(meta.len() as usize);
+    f.take(max + 1).read_to_end(&mut body).await.map_err(|e| format!("미리볼 파일을 읽지 못했습니다: {e}"))?;
+    if body.len() as u64 > max {
+        return Err(too_big());
+    }
+    Ok((name, body))
+}
+
+pub async fn open(app: &AppHandle, file: &Path) -> Result<(), String> {
+    let (name, body) = load(file, MAX_PREVIEW).await?;
     let url = Url::parse(origin()).and_then(|o| o.join(&name)).map_err(|e| e.to_string())?;
     *app.state::<PreviewFile>().0.lock().unwrap() = Some((name, Arc::new(body)));
     if let Some(w) = app.get_webview_window(PREVIEW_WINDOW) {
@@ -140,5 +156,32 @@ mod tests {
         assert!(is_preview_url(&Url::parse(origin()).unwrap().join("steps.html").unwrap()));
         assert!(!is_preview_url(&Url::parse("https://example.com").unwrap()));
         assert!(!is_preview_url(&Url::parse("file:///etc/passwd").unwrap()));
+    }
+
+    /// 시험용 html 을 저장소 .work 아래(임시 폴더 금지)에 만든다
+    fn scratch(name: &str, body: &[u8]) -> std::path::PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.work/preview-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    #[test]
+    fn 미리볼_파일은_비동기로_읽고_이름은_url_조각으로() {
+        let p = scratch("단계 1.html", b"<html>ok</html>");
+        let (name, body) = tauri::async_runtime::block_on(load(&p, MAX_PREVIEW)).unwrap();
+        assert_eq!(name, urlencode("단계 1.html"));
+        assert_eq!(body, b"<html>ok</html>");
+    }
+
+    #[test]
+    fn html_이_아니거나_상한을_넘으면_읽지_않는다() {
+        let txt = scratch("note.txt", b"x");
+        assert!(tauri::async_runtime::block_on(load(&txt, MAX_PREVIEW)).unwrap_err().contains("html"));
+        let big = scratch("big.html", &[b'a'; 64]);
+        assert!(tauri::async_runtime::block_on(load(&big, 10)).unwrap_err().contains("너무 커서"));
+        let gone = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.work/preview-test/없음.html");
+        assert!(tauri::async_runtime::block_on(load(&gone, MAX_PREVIEW)).is_err());
     }
 }

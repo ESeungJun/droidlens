@@ -15,6 +15,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{oneshot, watch};
 
@@ -72,6 +73,8 @@ pub struct Sidecar {
     quitting: AtomicBool,
     starts: AtomicU64,
     restarts: Mutex<VecDeque<Instant>>,
+    /// 메인 창이 연 바이트 이벤트 Channel(init.js 가 시작할 때 dl_events 로 넘김). 창을 새로 읽으면 바뀐다
+    bin_events: Mutex<Option<Channel<InvokeResponseBody>>>,
 }
 
 /// sidecar 실행 파일·스크립트·자원 폴더. 묶은 앱이면 Resources 안, 개발 빌드면 저장소 안
@@ -118,6 +121,18 @@ fn encode_checked(v: &Value) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
+/// 바이트를 품은 이벤트(미러 조각)를 화면 Channel 로 보낼 본문으로 만든다: [메타 JSON 길이 4바이트][{ev, payload}][바이트].
+/// init.js 의 onBin 이 이 모양을 푼다. ev 가 없으면 None(버림)
+fn bin_event_body(meta: &Value, bytes: &[u8]) -> Option<Vec<u8>> {
+    let ev = meta.get("ev").and_then(Value::as_str)?;
+    let m = serde_json::to_vec(&json!({"ev": ev, "payload": meta.get("payload").cloned().unwrap_or(Value::Null)})).ok()?;
+    let mut out = Vec::with_capacity(4 + m.len() + bytes.len());
+    out.extend_from_slice(&(m.len() as u32).to_be_bytes());
+    out.extend_from_slice(&m);
+    out.extend_from_slice(bytes);
+    Some(out)
+}
+
 impl Sidecar {
     pub fn new(app: AppHandle) -> Arc<Self> {
         Arc::new(Self {
@@ -130,11 +145,17 @@ impl Sidecar {
             quitting: AtomicBool::new(false),
             starts: AtomicU64::new(0),
             restarts: Mutex::new(VecDeque::new()),
+            bin_events: Mutex::new(None),
         })
     }
 
     pub fn subscribe_state(&self) -> watch::Receiver<State> {
         self.state.subscribe()
+    }
+
+    /// 메인 창의 바이트 이벤트 Channel 을 바꿔 단다(새로 고침하면 새 Channel 이 온다)
+    pub fn set_bin_events(&self, ch: Channel<InvokeResponseBody>) {
+        *self.bin_events.lock().unwrap() = Some(ch);
     }
 
     /// sidecar 를 띄운다. 실패하면 실패 상태가 되어 화면 호출은 바로 실패한다
@@ -324,8 +345,13 @@ impl Sidecar {
             },
             Frame::Bin { meta, bytes } => match meta.get("t").and_then(Value::as_str) {
                 Some("res") => self.settle(meta.get("id").and_then(Value::as_u64), Reply::Bin(bytes)),
-                // 바이트를 품은 이벤트(미러 영상)를 화면까지 잇는 일은 3단계(Channel). 지금은 버린다
-                Some("ev") => {}
+                // 바이트를 품은 이벤트(미러 조각)는 JSON 이벤트로 바꾸지 않고 화면이 연 Channel 로 raw 로 보낸다
+                Some("ev") => {
+                    let Some(body) = bin_event_body(&meta, &bytes) else { return };
+                    if let Some(ch) = self.bin_events.lock().unwrap().as_ref() {
+                        let _ = ch.send(InvokeResponseBody::Raw(body));
+                    }
+                }
                 _ => {}
             },
         }
@@ -413,5 +439,18 @@ mod tests {
         let big = "a".repeat(MAX_BODY);
         let e = encode_checked(&json!({"t": "call", "args": [big]})).unwrap_err();
         assert!(e.contains("너무 큽니다"), "{e}");
+    }
+
+    #[test]
+    fn 바이트_이벤트는_메타_길이_메타_바이트_순으로_channel_에_넣는다() {
+        let meta = json!({"t": "ev", "ev": "mirror:packet", "payload": {"id": 3, "key": true, "pts": 9}});
+        let bytes = [0u8, 0, 0, 1, 0x65, 10];
+        let body = bin_event_body(&meta, &bytes).expect("ev 가 있으면 만든다");
+        let ml = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
+        let m: Value = serde_json::from_slice(&body[4..4 + ml]).unwrap();
+        assert_eq!(m, json!({"ev": "mirror:packet", "payload": {"id": 3, "key": true, "pts": 9}}), "t 는 빼고 ev·payload 만");
+        assert_eq!(&body[4 + ml..], &bytes);
+        assert!(bin_event_body(&json!({"t": "ev"}), &bytes).is_none(), "ev 가 없으면 버린다");
+        assert!(bin_event_body(&json!({"t": "ev", "ev": 3}), &bytes).is_none());
     }
 }

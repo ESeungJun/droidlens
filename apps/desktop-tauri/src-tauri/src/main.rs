@@ -2,6 +2,7 @@
 //! 창·대화상자·미리보기 같은 OS 일만 하고, 기능 처리기는 Node sidecar(apps/desktop 의 ipc/*.ts 그대로)가 한다.
 //!   화면 window.dl.invoke(ch, ...args) → dl_invoke(메인 창·채널 확인) → sidecar 틀 {t:'call'} → 답
 //!   sidecar {t:'ev'} → "dl-ev" 이벤트(메인 창에만) → window.dl.on 듣는 쪽
+//!   sidecar 바이너리 {t:'ev'}(미러 조각) → 메인 창이 dl_events 로 건넨 Channel(raw) → window.dl.on 듣는 쪽
 //!   sidecar {t:'host'} → host.rs(대화상자·외부 링크·클립보드·테마·미리보기) → {t:'host'} 답
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -15,7 +16,7 @@ use sidecar::{Reply, Sidecar, MAIN_WINDOW};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::ipc::{InvokeResponseBody, Response};
+use tauri::ipc::{Channel, InvokeResponseBody, Response};
 use tauri::webview::NewWindowResponse;
 use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -31,6 +32,16 @@ async fn dl_invoke(webview: tauri::Webview, sc: tauri::State<'_, Arc<Sidecar>>, 
         Reply::Json(v) => Response::new(InvokeResponseBody::Json(v.to_string())),
         Reply::Bin(b) => Response::new(InvokeResponseBody::Raw(b)),
     })
+}
+
+/// 메인 창이 바이트 이벤트(미러 조각)를 받을 Channel 을 건넨다. init.js 가 시작할 때 한 번 부른다
+#[tauri::command]
+fn dl_events(webview: tauri::Webview, sc: tauri::State<'_, Arc<Sidecar>>, channel: Channel<InvokeResponseBody>) -> Result<(), String> {
+    if webview.label() != MAIN_WINDOW {
+        return Err("허용되지 않은 창에서 온 호출입니다".into());
+    }
+    sc.set_bin_events(channel);
+    Ok(())
 }
 
 /// 화면이 기대하는 window.dl 모양(Electron preload 와 같음). 메인 창에만 넣는다. 시험: test/init.test.mjs
@@ -53,7 +64,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(preview::PreviewFile::default())
         .register_uri_scheme_protocol(preview::SCHEME, preview::protocol)
-        .invoke_handler(tauri::generate_handler![dl_invoke])
+        .invoke_handler(tauri::generate_handler![dl_invoke, dl_events])
         .setup(|app| {
             let handle = app.handle().clone();
             let sc = Sidecar::new(handle.clone());

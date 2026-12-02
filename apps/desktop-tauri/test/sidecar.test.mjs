@@ -113,6 +113,12 @@ test('채널 목록 판정', () => {
   assert.equal(C.isInvokeChannel('hierarchy'), false);
   assert.equal(C.isInvokeChannel('__proto__'), false);
   assert.equal(C.isEventChannel('qa:event'), true);
+  // 껍데기가 직접 보내는 sidecar 상태 이벤트도 화면이 들을 수 있다(Electron 에서는 오지 않을 뿐)
+  assert.equal(C.isEventChannel('sidecar:restarted'), true);
+  assert.equal(C.isEventChannel('sidecar:failed'), true);
+  assert.equal(C.isEventChannel('sidecar:other'), false);
+  // 화면이 시작할 때 설정 파일의 테마를 묻는다(Tauri 로 옮겨도 고른 테마가 남게)
+  assert.equal(C.isInvokeChannel('themeGet'), true);
 });
 
 test('Tauri 껍데기는 업데이트 자동 설치를 막는다(4단계 전까지)', () => {
