@@ -77,7 +77,7 @@ pub async fn handle(app: &AppHandle, name: &str, args: &Value) -> Result<Value, 
             });
             Ok(json!(rx.await.map_err(|e| e.to_string())?))
         }
-        "openPreview" => crate::preview::open(app, Path::new(str_arg(args, "file")?)).map(|_| Value::Null),
+        "openPreview" => crate::preview::open(app, Path::new(str_arg(args, "file")?)).await.map(|_| Value::Null),
         "openExternal" => {
             let url = str_arg(args, "url")?;
             if !is_external_url(url) {

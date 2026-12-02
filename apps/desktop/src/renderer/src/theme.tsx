@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from './api';
 
 /**
@@ -13,14 +13,25 @@ export type ThemeSetting = Theme | 'system';
 const KEY = 'droidlens.theme';
 const media = window.matchMedia('(prefers-color-scheme: dark)');
 
-function readSetting(): ThemeSetting {
+const isSetting = (v: unknown): v is ThemeSetting => v === 'light' || v === 'dark' || v === 'system';
+
+/** 화면이 기억한 값. 없으면 null (처음 실행이거나 Tauri 로 옮겨 저장소가 비었을 때) */
+function readStored(): ThemeSetting | null {
   try {
     const v = localStorage.getItem(KEY);
-    if (v === 'light' || v === 'dark' || v === 'system') return v;
+    if (isSetting(v)) return v;
   } catch {
-    /* 저장소를 못 쓰면 시스템 테마 */
+    /* 저장소를 못 쓰면 main 의 값을 따른다 */
   }
-  return 'system';
+  return null;
+}
+
+function store(s: ThemeSetting): void {
+  try {
+    localStorage.setItem(KEY, s);
+  } catch {
+    /* 이번 실행 동안만 적용 */
+  }
 }
 
 interface ThemeState {
@@ -33,7 +44,11 @@ interface ThemeState {
 const ThemeCtx = createContext<ThemeState>({ theme: 'dark', setting: 'system', setSetting: () => undefined });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [setting, setSettingState] = useState<ThemeSetting>(readSetting);
+  const [stored] = useState(readStored);
+  const [setting, setSettingState] = useState<ThemeSetting>(stored ?? 'system');
+  // 화면이 기억한 값이 없으면 main 이 설정 파일에서 읽은 값을 먼저 받아 온 뒤에 맞춘다(받기 전에 'system' 을 보내 덮어쓰지 않게)
+  const [synced, setSynced] = useState(stored !== null);
+  const chose = useRef(false);
   const [dark, setDark] = useState(media.matches);
 
   useEffect(() => {
@@ -42,18 +57,32 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => media.removeEventListener('change', on);
   }, []);
 
+  useEffect(() => {
+    if (synced) return;
+    api
+      .themeGet()
+      .then((t) => {
+        // 답이 오기 전에 사용자가 직접 골랐으면 그 값을 둔다
+        if (isSetting(t) && !chose.current) {
+          setSettingState(t);
+          store(t);
+        }
+        setSynced(true);
+      })
+      // 못 받았으면 main 에 아무것도 보내지 않는다(설정 파일의 테마를 'system' 으로 덮어쓰지 않게). 사용자가 고르면 그때 보낸다
+      .catch(() => undefined);
+  }, [synced]);
+
   // 시작할 때도 보내서 main 에 저장된 값과 맞춘다 (같으면 main 이 아무것도 하지 않음)
   useEffect(() => {
-    api.setTheme(setting).catch(() => undefined);
-  }, [setting]);
+    if (synced) api.setTheme(setting).catch(() => undefined);
+  }, [setting, synced]);
 
   const setSetting = useCallback((s: ThemeSetting) => {
+    chose.current = true;
     setSettingState(s);
-    try {
-      localStorage.setItem(KEY, s);
-    } catch {
-      /* 이번 실행 동안만 적용 */
-    }
+    setSynced(true);
+    store(s);
   }, []);
 
   const theme: Theme = dark ? 'dark' : 'light';

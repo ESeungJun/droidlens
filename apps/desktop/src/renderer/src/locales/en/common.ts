@@ -92,6 +92,9 @@ export const common: Record<string, string> = {
   '디코더 오류: {message}': 'Decoder error: {message}',
   '미러링이 끊겼습니다: {reason}': 'Mirroring disconnected: {reason}',
   '미러링이 끊겼습니다': 'Mirroring disconnected',
+  '기능 처리기를 다시 켰어요. 하던 작업을 다시 해 주세요.': 'The background service restarted. Please try what you were doing again.',
+  '기능 처리기가 멈췄어요. 앱을 다시 시작해 주세요.': 'The background service stopped. Please restart the app.',
+  '기록 파일: {path}': 'Log file: {path}',
 
   // 에이전트 대화
   '시나리오 검증': 'Scenario verification',

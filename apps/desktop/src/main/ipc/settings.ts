@@ -66,6 +66,8 @@ export function register(handle: Handle): void {
     await updateConfig({ adbPath: p || undefined });
     return resetAdb().version();
   });
+  // 설정 파일(~/.droidlens/config.json)에 저장된 테마. 화면이 기억한 값이 없을 때(Tauri 로 처음 옮긴 때 등) 이 값을 따른다
+  handle('themeGet', async () => host().theme());
   handle('setTheme', async (t: unknown) => {
     if (!isThemeSource(t)) throw new Error('잘못된 테마');
     if (host().theme() === t) return;

@@ -238,6 +238,9 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; color: var(--fg
 
 .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--line-2); padding: 8px 14px; border-radius: 8px; z-index: 100; max-width: 70vw; }
 .toast.err { border-color: var(--err); color: var(--err); }
+/* 기능 처리기(Tauri sidecar)를 다시 띄우지 못했을 때 계속 보이는 안내 (#190) */
+.shell-alert { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 4px; background: var(--panel-2); border: 1px solid var(--err); color: var(--err); padding: 10px 16px; border-radius: 8px; z-index: 101; max-width: min(560px, calc(100vw - 32px)); word-break: keep-all; }
+.shell-alert .faint { font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
 
 /* 에이전트 대화 */
 .chat { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; min-width: 0; }

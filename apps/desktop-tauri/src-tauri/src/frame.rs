@@ -14,7 +14,9 @@ pub const MAX_BODY: usize = 64 * 1024 * 1024;
 #[derive(Debug, PartialEq)]
 pub enum Frame {
     Json(Value),
-    Bin { meta: Value, bytes: Vec<u8> },
+    /// body 는 받은 본문 그대로([메타 길이][메타 JSON][바이트]), 바이트는 body[at..].
+    /// 잘라 내지 않고 두는 까닭: 바이트 이벤트(미러 조각)는 이 본문을 복사 없이 화면 Channel 로 넘긴다
+    Bin { meta: Value, body: Vec<u8>, at: usize },
 }
 
 pub fn encode_json(v: &Value) -> Vec<u8> {
@@ -61,8 +63,7 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Frame>> {
         return Err(bad("바이너리 틀의 메타 길이가 틀림"));
     }
     let meta = serde_json::from_slice(&body[4..4 + ml]).map_err(|_| bad("바이너리 틀의 메타를 읽지 못함"))?;
-    let bytes = body.split_off(4 + ml);
-    Ok(Some(Frame::Bin { meta, bytes }))
+    Ok(Some(Frame::Bin { meta, body, at: 4 + ml }))
 }
 
 #[cfg(test)]
@@ -92,11 +93,13 @@ mod tests {
     #[test]
     fn 바이너리_틀은_줄바꿈과_0바이트를_그대로_넘긴다() {
         let bytes = [0u8, 10, 13, 255, 0];
-        let mut c = Cursor::new(bin(&json!({"t": "res", "id": 7}), &bytes));
+        let framed = bin(&json!({"t": "res", "id": 7}), &bytes);
+        let mut c = Cursor::new(framed.clone());
         match read_frame(&mut c).unwrap() {
-            Some(Frame::Bin { meta, bytes: b }) => {
+            Some(Frame::Bin { meta, body, at }) => {
                 assert_eq!(meta, json!({"t": "res", "id": 7}));
-                assert_eq!(b, bytes);
+                assert_eq!(&body[at..], bytes);
+                assert_eq!(body, framed[5..], "본문은 잘라 내지 않고 받은 그대로 둔다(화면으로 복사 없이 넘기게)");
             }
             other => panic!("바이너리 틀이어야 함: {other:?}"),
         }

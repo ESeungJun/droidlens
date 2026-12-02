@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { api } from './api';
+import { closeDecoder } from './decoder';
 import { useT } from './i18n';
 
 /**
@@ -59,7 +60,7 @@ export const MirrorCanvas = forwardRef<
     }, 1000);
 
     const newDecoder = () => {
-      decoder?.close();
+      closeDecoder(decoder);
       decoder = new VideoDecoder({
         output: (frame) => {
           const c = canvasRef.current;
@@ -111,6 +112,10 @@ export const MirrorCanvas = forwardRef<
     const offClosed = api.onMirrorClosed((c) => {
       if (c.id === id && !closed) onError(c.reason ? t('미러링이 끊겼습니다: {reason}', { reason: c.reason }) : t('미러링이 끊겼습니다'));
     });
+    // Tauri: 기능 처리기가 다시 뜨면 미러 세션(scrcpy)도 함께 끝났다. 마지막 화면에 멈춰 있지 않게 끊겼다고 알린다
+    const offRestarted = api.onSidecarRestarted(() => {
+      if (!closed) onError(t('미러링이 끊겼습니다'));
+    });
 
     // 화면이 정지해 있으면 scrcpy는 첫 프레임을 보내지 않으므로, 디코딩 전까지 스크린샷 한 장을 먼저 그려 둔다
     api
@@ -138,8 +143,9 @@ export const MirrorCanvas = forwardRef<
       offSession();
       offPacket();
       offClosed();
+      offRestarted();
       api.mirrorStop(id).catch(() => undefined);
-      decoder?.close();
+      closeDecoder(decoder);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serial, maxSize]);

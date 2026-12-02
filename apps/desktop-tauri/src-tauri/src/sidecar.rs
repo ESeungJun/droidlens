@@ -15,6 +15,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{oneshot, watch};
 
@@ -39,6 +40,17 @@ pub enum State {
     Starting,
     Ready,
     Failed,
+}
+
+impl State {
+    /// 화면(init.js)이 dl_events 답으로 받는 글자
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Starting => "starting",
+            State::Ready => "ready",
+            State::Failed => "failed",
+        }
+    }
 }
 
 /// sidecar 에 넘길 환경 변수. 부모 환경을 통째로 넘기지 않고 이 목록과 DROIDLENS_* 만 넘긴다
@@ -72,6 +84,8 @@ pub struct Sidecar {
     quitting: AtomicBool,
     starts: AtomicU64,
     restarts: Mutex<VecDeque<Instant>>,
+    /// 메인 창이 연 바이트 이벤트 Channel(init.js 가 시작할 때 dl_events 로 넘김). 창을 새로 읽으면 바뀐다
+    bin_events: Mutex<Option<Channel<InvokeResponseBody>>>,
 }
 
 /// sidecar 실행 파일·스크립트·자원 폴더. 묶은 앱이면 Resources 안, 개발 빌드면 저장소 안
@@ -118,6 +132,20 @@ fn encode_checked(v: &Value) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
+/// 화면 Channel 로 넘길 바이트 이벤트 하나의 상한. 미러 조각(키 프레임 포함)은 이보다 훨씬 작다.
+/// Channel 대기열·init.js 는 크기로 막지 않으므로 여기서 막는다
+const BIN_EVENT_MAX: usize = 8 * 1024 * 1024;
+
+/// 바이트를 품은 이벤트(미러 조각)를 화면으로 넘길지 판단한다. ev 가 글자여야 하고 본문이 상한 안이어야 한다.
+/// 넘길 때는 sidecar 틀 본문([메타 길이][{t, ev, payload}][바이트])을 그대로 보낸다. init.js 의 onBin 이 이 모양을 푼다
+fn bin_event_check(meta: &Value, body_len: usize) -> Result<(), String> {
+    let ev = meta.get("ev").and_then(Value::as_str).ok_or("ev 가 없는 바이트 이벤트")?;
+    if body_len > BIN_EVENT_MAX {
+        return Err(format!("바이트 이벤트가 너무 큼({ev}, {body_len}바이트)"));
+    }
+    Ok(())
+}
+
 impl Sidecar {
     pub fn new(app: AppHandle) -> Arc<Self> {
         Arc::new(Self {
@@ -130,11 +158,22 @@ impl Sidecar {
             quitting: AtomicBool::new(false),
             starts: AtomicU64::new(0),
             restarts: Mutex::new(VecDeque::new()),
+            bin_events: Mutex::new(None),
         })
     }
 
     pub fn subscribe_state(&self) -> watch::Receiver<State> {
         self.state.subscribe()
+    }
+
+    /// 메인 창의 바이트 이벤트 Channel 을 바꿔 단다(새로 고침하면 새 Channel 이 온다)
+    pub fn set_bin_events(&self, ch: Channel<InvokeResponseBody>) {
+        *self.bin_events.lock().unwrap() = Some(ch);
+    }
+
+    /// 지금 상태. 페이지가 늦게 떠서 sidecar:failed 를 놓쳤을 때 화면이 시작하며 물어본다
+    pub fn state(&self) -> State {
+        *self.state.borrow()
     }
 
     /// sidecar 를 띄운다. 실패하면 실패 상태가 되어 화면 호출은 바로 실패한다
@@ -322,10 +361,18 @@ impl Sidecar {
                 Some("quit") => self.app.exit(0),
                 _ => {}
             },
-            Frame::Bin { meta, bytes } => match meta.get("t").and_then(Value::as_str) {
-                Some("res") => self.settle(meta.get("id").and_then(Value::as_u64), Reply::Bin(bytes)),
-                // 바이트를 품은 이벤트(미러 영상)를 화면까지 잇는 일은 3단계(Channel). 지금은 버린다
-                Some("ev") => {}
+            Frame::Bin { meta, mut body, at } => match meta.get("t").and_then(Value::as_str) {
+                Some("res") => self.settle(meta.get("id").and_then(Value::as_u64), Reply::Bin(body.split_off(at))),
+                // 바이트를 품은 이벤트(미러 조각)는 JSON 이벤트로 바꾸지 않고, 받은 본문 그대로 화면이 연 Channel 로 raw 로 보낸다
+                Some("ev") => {
+                    if let Err(e) = bin_event_check(&meta, body.len()) {
+                        eprintln!("[sidecar] 바이트 이벤트를 버림: {e}");
+                        return;
+                    }
+                    if let Some(ch) = self.bin_events.lock().unwrap().as_ref() {
+                        let _ = ch.send(InvokeResponseBody::Raw(body));
+                    }
+                }
                 _ => {}
             },
         }
@@ -413,5 +460,22 @@ mod tests {
         let big = "a".repeat(MAX_BODY);
         let e = encode_checked(&json!({"t": "call", "args": [big]})).unwrap_err();
         assert!(e.contains("너무 큽니다"), "{e}");
+    }
+
+    #[test]
+    fn 바이트_이벤트는_ev_가_있고_상한_안일_때만_화면으로_넘긴다() {
+        assert_eq!(bin_event_check(&json!({"t": "ev", "ev": "mirror:packet", "payload": {"id": 3}}), 1000), Ok(()));
+        assert!(bin_event_check(&json!({"t": "ev"}), 10).is_err(), "ev 가 없으면 버린다");
+        assert!(bin_event_check(&json!({"t": "ev", "ev": 3}), 10).is_err());
+        assert_eq!(bin_event_check(&json!({"ev": "mirror:packet"}), BIN_EVENT_MAX), Ok(()));
+        let e = bin_event_check(&json!({"ev": "mirror:packet"}), BIN_EVENT_MAX + 1).unwrap_err();
+        assert!(e.contains("너무 큼"), "{e}");
+    }
+
+    #[test]
+    fn 상태는_화면이_아는_글자로_알린다() {
+        assert_eq!(State::Starting.as_str(), "starting");
+        assert_eq!(State::Ready.as_str(), "ready");
+        assert_eq!(State::Failed.as_str(), "failed");
     }
 }
