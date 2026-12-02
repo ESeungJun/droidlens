@@ -3,13 +3,14 @@ import { createWriteStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { access, chmod, constants, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { quoteShell as shq } from '@droidlens/core';
 import { host } from './host';
 import { buildFromDelta, parseBlockMap, planDelta, type BlockMap } from './delta';
+import { macBundleOf, macSwapScript, winInstall } from './update-steps';
 
 /**
  * GitHub Releases 기반 자체 업데이트.
@@ -18,7 +19,7 @@ import { buildFromDelta, parseBlockMap, planDelta, type BlockMap } from './delta
  * 가능하면 달라진 조각만 받는다 (delta.ts). 이전 파일은 macOS·Windows 는 지난번에 받아 둔 설치 파일(update-cache),
  * Linux 는 지금 실행 중인 AppImage 다. 처음이거나 조각 정보가 없으면 전체를 받는다.
  *  - macOS: zip을 받아 풀고, 앱이 종료되면 번들을 교체한 뒤 다시 연다 (분리된 셸 스크립트)
- *  - Windows: NSIS 설치 파일을 조용히(/S) 실행하고 설치 후 자동 실행(--force-run)
+ *  - Windows: NSIS 설치 파일을 조용히(/S) 실행하고 설치 후 다시 실행한다 (껍데기마다 인자가 다르다, update-steps.ts)
  *  - Linux: AppImage 파일을 바꾸고 다시 실행
  */
 
@@ -80,10 +81,13 @@ function assetName(version: string, arch: 'arm64' | 'x64'): string | undefined {
   return undefined;
 }
 
-/** 현재 실행 중인 macOS 앱 번들 경로 (…/DroidLens.app) */
+/** 현재 실행 중인 macOS 앱 번들 경로 (…/DroidLens.app). Electron·Tauri 모두 자원 폴더가 Contents/Resources 다 */
 function macBundle(): string {
-  return resolve(dirname(process.execPath), '..', '..');
+  return macBundleOf(host().resourcesRoot());
 }
+
+/** 앱 교체 전에 끝나기를 기다릴 프로세스: 앱(Electron 은 지금 프로세스, Tauri 는 Rust 껍데기)과 지금 프로세스(Tauri 는 sidecar) */
+const appPids = () => [host().appPid(), process.pid];
 
 /** 교체할 앱 파일(번들)과 그 폴더에 쓸 수 있는지. Windows 는 설치 프로그램이 권한을 따로 다루므로 보지 않는다 */
 async function installTargetWritable(): Promise<boolean> {
@@ -313,38 +317,17 @@ async function prepareAndLaunch(
     const unpacked = join(dir, 'unpacked');
     await run('ditto', ['-x', '-k', file, unpacked]);
     const newApp = join(unpacked, 'DroidLens.app');
-    const target = macBundle();
-    const old = `${target}.old`;
-    // 앱이 완전히 종료된 뒤 교체하고 다시 연다. 기존 앱을 못 옮기거나 복사에 실패해도 그 자리의 앱
-    // (새 앱 또는 되돌린 기존 앱)을 마지막에 반드시 다시 열도록 set -e 를 쓰지 않는다
     const log = join(host().path('home'), '.droidlens', 'update.log');
     await mkdir(dirname(log), { recursive: true });
-    const script = `#!/bin/sh
-exec >>${shq(log)} 2>&1
-echo "[$(date)]" ${shq(`DroidLens 업데이트 ${info.current} -> ${info.latest}`)}
-while kill -0 ${process.pid} 2>/dev/null; do sleep 0.3; done
-set -x
-if mv ${shq(target)} ${shq(old)}; then
-  if ditto ${shq(newApp)} ${shq(target)}; then
-    rm -rf ${shq(old)}
-  else
-    rm -rf ${shq(target)}; mv ${shq(old)} ${shq(target)}
-  fi
-else
-  echo "기존 앱을 옮기지 못해 업데이트를 건너뜁니다"
-fi
-xattr -dr com.apple.quarantine ${shq(target)} 2>/dev/null || true
-open ${shq(target)}
-rm -rf ${shq(dir)}
-`;
+    const script = macSwapScript({ log, label: `${info.current} -> ${info.latest}`, pids: appPids(), target: macBundle(), newApp, dir });
     const sh = join(dir, 'update.sh');
     await writeFile(sh, script);
     await chmod(sh, 0o755);
     spawn('/bin/sh', [sh], { detached: true, stdio: 'ignore', env: cleanEnv() }).unref();
   } else if (process.platform === 'win32') {
     onProgress(1, '설치 프로그램 실행 중…');
-    // 조용히 설치(/S)한 뒤 앱을 다시 실행(--force-run). 설치 파일이 실행 중인 앱 종료를 기다린다
-    spawn(file, ['/S', '--force-run'], { detached: true, stdio: 'ignore', env: cleanEnv() }).unref();
+    const { cmd, args } = winInstall({ shell: host().kind, file, pids: appPids() });
+    spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true, env: cleanEnv() }).unref();
   } else {
     onProgress(1, '교체 중…');
     const target = process.env.APPIMAGE!;
@@ -373,7 +356,7 @@ function cleanEnv(): NodeJS.ProcessEnv {
 }
 
 export async function cleanupOldUpdates(): Promise<void> {
-  // 자동 설치를 막은 껍데기(Tauri 시험 빌드)는 앱 교체를 하지 않으므로 지울 것도 없다. macBundle 은 Electron 배치 기준이다
+  // 자동 설치를 막은 껍데기(self-update 를 끈 Tauri 빌드)는 앱 교체를 하지 않으므로 지울 것도 없다
   if (host().selfUpdateBlocked()) return;
   if (process.platform === 'darwin' && host().isPackaged()) await rm(`${macBundle()}.old`, { recursive: true, force: true }).catch(() => undefined);
 }

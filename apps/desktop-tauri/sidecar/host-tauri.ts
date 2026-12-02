@@ -67,6 +67,7 @@ export function createTauriHost(out: Outbox, env: NodeJS.ProcessEnv = process.en
   };
 
   const host: Host = {
+    kind: 'tauri',
     handle: (channel: InvokeChannel, fn) => {
       handlers.set(channel, fn);
     },
@@ -101,8 +102,14 @@ export function createTauriHost(out: Outbox, env: NodeJS.ProcessEnv = process.en
     version: () => env.DROIDLENS_VERSION || '0.0.0',
     isPackaged: () => env.DROIDLENS_PACKAGED === '1',
     resourcesRoot: () => env.DROIDLENS_RESOURCES || process.cwd(),
-    // Tauri 껍데기는 설치 스크립트(앱 교체·재실행)를 4단계에서 맞춘다. 그 전에는 받기만 막는다
-    selfUpdateBlocked: () => TAURI_NO_INSTALL,
+    // 앱 프로세스는 sidecar 를 띄운 Rust 껍데기. 업데이트 설치는 이 프로세스와 sidecar 가 모두 끝난 뒤 앱을 바꾼다
+    appPid: () => {
+      const pid = Number(env.DROIDLENS_SHELL_PID);
+      return Number.isSafeInteger(pid) && pid > 0 ? pid : process.ppid;
+    },
+    // 자동 설치는 Rust 를 self-update 기능으로 만든 빌드에서만 한다(껍데기가 DROIDLENS_SELF_UPDATE=1 을 넘김).
+    // Tauri 앱을 실제로 배포하기 전까지는 이 기능을 끈 채로 만든다(#190)
+    selfUpdateBlocked: () => (env.DROIDLENS_SELF_UPDATE === '1' ? undefined : TAURI_NO_INSTALL),
     quit: () => out.json({ t: 'quit' }),
   };
 

@@ -8,6 +8,7 @@ import * as dl from '@droidlens/core';
 import { claudeAuthStatus, claudeConfigDir, claudeProcessEnv, resolveClaude } from '../claude';
 import { adb, agentsSrc, dev, mcpScript, readConfig, resetAdb, send, updateConfig, type Handle } from '../context';
 import { host, isExternalUrl, isThemeSource } from '../host';
+import { mcpAddArgs as mcpArgs, mcpNeedsMove } from '../mcp-command';
 import { checkForUpdate, currentVersion, installUpdate, type UpdateInfo } from '../updater';
 
 /** 설정 탭: 앱 버전·업데이트·adb 경로·테마·Claude Code 연동(MCP·에이전트 설치)·온디바이스 에이전트·클립보드·외부 링크 */
@@ -18,9 +19,12 @@ const agentsDst = (dir?: string) => (dir ? join(dir, 'agents') : join(homedir(),
 const globalConfigFile = (dir?: string) => (dir ? join(dir, '.claude.json') : join(homedir(), '.claude.json'));
 const q = (s: string) => (process.platform === 'win32' ? `"${s}"` : `'${s.replace(/'/g, `'\\''`)}'`);
 
+/** Electron 은 앱 실행 파일을 Node 로, Tauri 는 묶은 node(sidecar 의 process.execPath)로 MCP 서버를 띄운다 (#190) */
 function mcpAddArgs(): string[] {
-  return ['mcp', 'add', '--scope', 'user', 'droidlens', '-e', 'ELECTRON_RUN_AS_NODE=1', '--', process.execPath, mcpScript()];
+  return mcpArgs({ execPath: process.execPath, script: mcpScript(), electron: host().kind === 'electron' });
 }
+
+const isLang = (v: unknown): v is 'ko' | 'en' | 'system' => v === 'ko' || v === 'en' || v === 'system';
 
 /** GUI 앱은 로그인 셸 PATH를 못 받으므로 로그인 셸을 거쳐 claude를 실행한다 */
 async function runClaude(args: string[]): Promise<string> {
@@ -38,14 +42,33 @@ async function runClaude(args: string[]): Promise<string> {
   return stdout;
 }
 
-/** user 범위 MCP 등록 여부. `claude mcp list`는 등록된 서버를 하나씩 띄워 검사해 느리므로 설정 파일을 직접 읽는다 */
-async function droidlensRegistered(dir?: string): Promise<boolean> {
+/** user 범위에 등록된 droidlens MCP 항목. `claude mcp list`는 등록된 서버를 하나씩 띄워 검사해 느리므로 설정 파일을 직접 읽는다 */
+async function droidlensEntry(dir?: string): Promise<unknown> {
   try {
     const cfg = JSON.parse(await readFile(globalConfigFile(dir), 'utf8')) as { mcpServers?: Record<string, unknown> };
-    return !!cfg.mcpServers?.droidlens;
+    return cfg.mcpServers?.droidlens;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+async function registerMcp(): Promise<string> {
+  await runClaude(['mcp', 'remove', '--scope', 'user', 'droidlens']).catch(() => undefined);
+  return runClaude(mcpAddArgs());
+}
+
+/**
+ * Tauri 앱이 처음 뜰 때: MCP 가 옛 Electron 실행 파일로 등록돼 있으면 묶은 node 로 다시 등록하고 화면에 알린다 (#190).
+ * Tauri 실행 파일은 Node 가 아니라 옛 등록으로는 MCP 서버가 뜨지 않는다. 개발 실행·Electron 에서는 하지 않는다
+ */
+export async function moveMcpRegistration(): Promise<boolean> {
+  if (host().kind !== 'tauri' || !host().isPackaged()) return false;
+  if (!mcpNeedsMove(await droidlensEntry(await claudeConfigDir()), process.execPath)) return false;
+  // claude 를 못 찾으면 옛 등록을 지우지 않는다(지운 뒤 다시 등록하지 못하면 연동이 사라진다)
+  await resolveClaude();
+  await registerMcp();
+  send('mcp:migrated', {});
+  return true;
 }
 
 export function register(handle: Handle): void {
@@ -74,6 +97,16 @@ export function register(handle: Handle): void {
     await host().setTheme(t);
     await updateConfig({ theme: t });
   });
+  // 화면 언어도 설정 파일에 둔다. 화면 저장소만 쓰면 Tauri 로 옮길 때 사라진다(테마와 같은 방식, #190)
+  handle('langGet', async () => {
+    const { lang } = await readConfig().catch(() => ({}) as Record<string, unknown>);
+    return isLang(lang) ? lang : null;
+  });
+  handle('setLang', async (l: unknown) => {
+    if (!isLang(l)) throw new Error('잘못된 언어');
+    const { lang } = await readConfig().catch(() => ({}) as Record<string, unknown>);
+    if (lang !== l) await updateConfig({ lang: l });
+  });
   handle('integration', async () => {
     const src = agentsSrc();
     const agents = existsSync(src) ? (await readdir(src)).filter((f) => f.endsWith('.md')) : [];
@@ -81,7 +114,7 @@ export function register(handle: Handle): void {
     const { claudeConfigDir: chosen } = await readConfig().catch(() => ({}) as Record<string, unknown>);
     let claudeVersion: string | null = null;
     let auth: dl.ClaudeAuthStatus = { state: 'unknown' };
-    const registered = await droidlensRegistered(dir);
+    const registered = !!(await droidlensEntry(dir));
     try {
       claudeVersion = (await resolveClaude()).version;
       auth = await claudeAuthStatus();
@@ -115,10 +148,7 @@ export function register(handle: Handle): void {
     }
     await updateConfig({ claudeConfigDir: v || undefined });
   });
-  handle('registerMcp', async () => {
-    await runClaude(['mcp', 'remove', '--scope', 'user', 'droidlens']).catch(() => undefined);
-    return runClaude(mcpAddArgs());
-  });
+  handle('registerMcp', () => registerMcp());
   handle('installAgents', async () => {
     const dst = agentsDst(await claudeConfigDir());
     await mkdir(dst, { recursive: true });

@@ -41,6 +41,7 @@ function openPreview(file: string): void {
 }
 
 export const electronHost: Host = {
+  kind: 'electron',
   handle: (channel, fn) => {
     ipcMain.handle(channel, (e, ...args) => {
       // 메인 창의 최상위 화면이 보낸 호출만 받는다(미리보기 창·다른 프레임은 거절, #190)
@@ -79,6 +80,7 @@ export const electronHost: Host = {
   version: () => app.getVersion(),
   isPackaged: () => app.isPackaged,
   resourcesRoot: () => (app.isPackaged ? process.resourcesPath : resolve(app.getAppPath(), '../..')),
+  appPid: () => process.pid,
   selfUpdateBlocked: () => undefined,
   quit: () => app.quit(),
 };

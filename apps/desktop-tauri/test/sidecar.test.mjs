@@ -121,9 +121,24 @@ test('채널 목록 판정', () => {
   assert.equal(C.isInvokeChannel('themeGet'), true);
 });
 
-test('Tauri 껍데기는 업데이트 자동 설치를 막는다(4단계 전까지)', () => {
-  const { host } = H.createTauriHost(fakeOut().out, { DROIDLENS_PACKAGED: '1' });
-  assert.match(host.selfUpdateBlocked(), /Tauri 시험 빌드에서는 자동 설치를 하지 않습니다/);
+test('Tauri 껍데기의 자동 설치는 껍데기가 켠 빌드(DROIDLENS_SELF_UPDATE=1)에서만 한다', () => {
+  const blocked = H.createTauriHost(fakeOut().out, { DROIDLENS_PACKAGED: '1' }).host;
+  assert.match(blocked.selfUpdateBlocked(), /Tauri 시험 빌드에서는 자동 설치를 하지 않습니다/);
+  assert.match(H.createTauriHost(fakeOut().out, { DROIDLENS_SELF_UPDATE: '0' }).host.selfUpdateBlocked(), /자동 설치를 하지 않습니다/);
+  assert.equal(H.createTauriHost(fakeOut().out, { DROIDLENS_SELF_UPDATE: '1' }).host.selfUpdateBlocked(), undefined);
+});
+
+test('Tauri 껍데기 정보: 종류는 tauri, 앱 프로세스는 Rust 껍데기(DROIDLENS_SHELL_PID, 없으면 부모)', () => {
+  const { host } = H.createTauriHost(fakeOut().out, { DROIDLENS_SHELL_PID: '4321' });
+  assert.equal(host.kind, 'tauri');
+  assert.equal(host.appPid(), 4321);
+  assert.equal(H.createTauriHost(fakeOut().out, { DROIDLENS_SHELL_PID: 'x' }).host.appPid(), process.ppid);
+});
+
+test('언어 설정도 설정 파일로 옮기고, MCP 를 다시 등록하면 화면에 알린다', () => {
+  assert.equal(C.isInvokeChannel('langGet'), true);
+  assert.equal(C.isInvokeChannel('setLang'), true);
+  assert.equal(C.isEventChannel('mcp:migrated'), true);
 });
 
 test('sidecar 로그는 상한을 넘으면 .1 로 밀고, 디버그 줄은 debug 일 때만 파일에 남긴다', async () => {

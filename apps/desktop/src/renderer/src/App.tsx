@@ -165,9 +165,12 @@ export function App() {
       toast('기능 처리기를 다시 켰어요. 하던 작업을 다시 해 주세요.', true);
     });
     const offFailed = api.onSidecarFailed(() => setShellFailed(true));
+    // Tauri 앱이 처음 떴을 때 옛 Electron 앱 경로로 등록된 MCP 를 새 경로로 바꿨으면 알린다
+    const offMcp = api.onMcpMigrated(() => toast('Claude Code 연동(MCP)을 새 앱 경로로 다시 등록했어요.'));
     return () => {
       offRestarted();
       offFailed();
+      offMcp();
     };
   }, [toast]);
 

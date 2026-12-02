@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api } from './api';
 import { en } from './locales/en';
 
 /**
@@ -13,14 +14,25 @@ const KEY = 'droidlens.lang';
 
 const systemLang = (): Lang => (navigator.language.toLowerCase().startsWith('ko') ? 'ko' : 'en');
 
-function readSetting(): LangSetting {
+/** 화면이 기억한 값. 없으면 null (처음 실행이거나 Tauri 로 옮겨 저장소가 비었을 때) */
+function readStored(): LangSetting | null {
   try {
     const v = localStorage.getItem(KEY);
-    if (v === 'ko' || v === 'en' || v === 'system') return v;
+    if (isSetting(v)) return v;
   } catch {
-    /* 저장소를 못 쓰면 시스템 언어 */
+    /* 저장소를 못 쓰면 설정 파일의 값을 따른다 */
   }
-  return 'system';
+  return null;
+}
+
+const isSetting = (v: unknown): v is LangSetting => v === 'ko' || v === 'en' || v === 'system';
+
+function store(s: LangSetting): void {
+  try {
+    localStorage.setItem(KEY, s);
+  } catch {
+    /* 이번 실행 동안만 적용 */
+  }
 }
 
 export type Vars = Record<string, string | number>;
@@ -40,16 +52,38 @@ interface I18n {
 const I18nCtx = createContext<I18n>({ lang: 'ko', setting: 'system', setSetting: () => undefined, t: (s) => s });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [setting, setSettingState] = useState<LangSetting>(readSetting);
+  const [stored] = useState(readStored);
+  const [setting, setSettingState] = useState<LangSetting>(stored ?? 'system');
+  // 화면이 기억한 값이 없으면 설정 파일(~/.droidlens/config.json)의 값을 받아 따른다(테마와 같은 방식, #190).
+  // 받기 전에 'system' 을 보내 덮어쓰지 않게, 받거나 사용자가 고른 뒤에만 main 에 알린다
+  const [synced, setSynced] = useState(stored !== null);
+  const chose = useRef(false);
   const lang: Lang = setting === 'system' ? systemLang() : setting;
 
+  useEffect(() => {
+    if (synced) return;
+    api
+      .langGet()
+      .then((l) => {
+        if (isSetting(l) && !chose.current) {
+          setSettingState(l);
+          store(l);
+        }
+        setSynced(true);
+      })
+      .catch(() => undefined);
+  }, [synced]);
+
+  // 시작할 때도 보내서 설정 파일과 맞춘다(같으면 main 이 쓰지 않음). 마지막 Electron 버전이 이 값을 남겨야 Tauri 가 이어받는다
+  useEffect(() => {
+    if (synced) api.setLang(setting).catch(() => undefined);
+  }, [setting, synced]);
+
   const setSetting = useCallback((s: LangSetting) => {
+    chose.current = true;
     setSettingState(s);
-    try {
-      localStorage.setItem(KEY, s);
-    } catch {
-      /* 이번 실행 동안만 적용 */
-    }
+    setSynced(true);
+    store(s);
   }, []);
 
   useEffect(() => {
