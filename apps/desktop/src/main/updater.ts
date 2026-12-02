@@ -125,9 +125,11 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
   const name = assetName(latest, arch);
   const a = rel.assets.find((x) => x.name === name);
   const sums = rel.assets.find((x) => x.name === 'SHA256SUMS');
-  let canInstall = host().isPackaged() && !!a;
+  const blocked = host().selfUpdateBlocked();
+  let canInstall = !blocked && host().isPackaged() && !!a;
   let reason: string | undefined;
-  if (!host().isPackaged()) reason = '개발 모드에서는 자동 설치를 하지 않습니다 (git pull 후 다시 빌드)';
+  if (blocked) reason = blocked;
+  else if (!host().isPackaged()) reason = '개발 모드에서는 자동 설치를 하지 않습니다 (git pull 후 다시 빌드)';
   else if (!a) reason = `이 플랫폼용 파일(${name})이 릴리스에 없습니다`;
   else if (process.platform === 'linux' && !process.env.APPIMAGE) {
     canInstall = false;
@@ -273,6 +275,8 @@ async function tryDelta(
  * 설치를 예약한 뒤 app.quit() 이 거치는 종료 정리(will-quit)에서 멈춘다 (다운로드가 실패해도 쓰던 기능이 꺼지지 않게)
  */
 export async function installUpdate(info: UpdateInfo, onProgress: (p: number, msg: string) => void): Promise<void> {
+  const blocked = host().selfUpdateBlocked();
+  if (blocked) throw new Error(blocked);
   if (!info.asset || !info.canInstall) throw new Error(info.reason ?? '자동 설치를 할 수 없습니다');
   const dir = await mkdtemp(join(tmpdir(), 'droidlens-update-'));
   try {
@@ -369,5 +373,7 @@ function cleanEnv(): NodeJS.ProcessEnv {
 }
 
 export async function cleanupOldUpdates(): Promise<void> {
+  // 자동 설치를 막은 껍데기(Tauri 시험 빌드)는 앱 교체를 하지 않으므로 지울 것도 없다. macBundle 은 Electron 배치 기준이다
+  if (host().selfUpdateBlocked()) return;
   if (process.platform === 'darwin' && host().isPackaged()) await rm(`${macBundle()}.old`, { recursive: true, force: true }).catch(() => undefined);
 }

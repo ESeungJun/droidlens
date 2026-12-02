@@ -44,7 +44,8 @@ export const electronHost: Host = {
   handle: (channel, fn) => {
     ipcMain.handle(channel, (e, ...args) => {
       // 메인 창의 최상위 화면이 보낸 호출만 받는다(미리보기 창·다른 프레임은 거절, #190)
-      if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) {
+      // senderFrame 은 호출마다 새 객체일 수 있어 === 로 견주지 않고 프레임 routingId 값으로 견준다
+      if (!win || e.sender !== win.webContents || !e.senderFrame || e.senderFrame.routingId !== win.webContents.mainFrame.routingId) {
         return Promise.resolve({ ok: false, error: '허용되지 않은 창에서 온 호출입니다' });
       }
       return fn(...args);
@@ -78,5 +79,6 @@ export const electronHost: Host = {
   version: () => app.getVersion(),
   isPackaged: () => app.isPackaged,
   resourcesRoot: () => (app.isPackaged ? process.resourcesPath : resolve(app.getAppPath(), '../..')),
+  selfUpdateBlocked: () => undefined,
   quit: () => app.quit(),
 };

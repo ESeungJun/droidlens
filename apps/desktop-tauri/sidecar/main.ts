@@ -11,7 +11,6 @@
  *                 {t:'host', hid, host, args}      OS 기능 부탁(대화상자·클립보드 등)
  *                 {t:'quit'}                       앱 종료 부탁(업데이트 설치 등)
  */
-import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { readConfig } from '../../desktop/src/main/context';
@@ -21,22 +20,16 @@ import { cleanupOldUpdates } from '../../desktop/src/main/updater';
 import { EVENT_CHANNELS, INVOKE_CHANNELS, isInvokeChannel } from '../../desktop/src/shared/channels';
 import { encodeBin, encodeJson, FrameDecoder, type Frame } from './frame';
 import { createTauriHost, MAIN_WINDOW } from './host-tauri';
+import { createLog } from './log';
 
-// stdout 은 틀 전용이다. 다른 코드의 console.log 가 섞이면 틀이 깨지므로 로그는 stderr 와 파일로 돌린다
-const logDir = join(process.env.DROIDLENS_HOME ?? join(homedir(), '.droidlens'));
-const logFile = join(logDir, 'sidecar.log');
-function log(...a: unknown[]): void {
-  const line = `${new Date().toISOString()} ${a.map((x) => (x instanceof Error ? x.stack : typeof x === 'string' ? x : JSON.stringify(x))).join(' ')}\n`;
-  process.stderr.write(line);
-  try {
-    mkdirSync(logDir, { recursive: true });
-    appendFileSync(logFile, line);
-  } catch {
-    /* 로그를 못 써도 계속 */
-  }
-}
-console.log = (...a: unknown[]) => log('[log]', ...a);
+// stdout 은 틀 전용이다. 다른 코드의 console.log 가 섞이면 틀이 깨지므로 로그는 stderr 와 파일로 돌린다(log.ts)
+const { log, debug } = createLog({ dir: process.env.DROIDLENS_HOME ?? join(homedir(), '.droidlens'), debug: !!process.env.DROIDLENS_DEBUG });
+console.log = (...a: unknown[]) => debug('[log]', ...a);
 console.info = console.log;
+console.debug = console.log;
+// console.dir·table 도 stdout 으로 쓰므로 같이 돌린다(틀이 깨지지 않게)
+console.dir = (o: unknown) => debug('[dir]', o);
+console.table = (o: unknown) => debug('[table]', o);
 console.warn = (...a: unknown[]) => log('[warn]', ...a);
 console.error = (...a: unknown[]) => log('[error]', ...a);
 

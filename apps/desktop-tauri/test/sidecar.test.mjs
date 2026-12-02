@@ -5,15 +5,16 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-let F, H, C;
+let F, H, C, L;
 before(async () => {
   await build({
-    entryPoints: { frame: here + '../sidecar/frame.ts', host: here + '../sidecar/host-tauri.ts', channels: here + '../../desktop/src/shared/channels.ts' },
+    entryPoints: { frame: here + '../sidecar/frame.ts', host: here + '../sidecar/host-tauri.ts', log: here + '../sidecar/log.ts', channels: here + '../../desktop/src/shared/channels.ts' },
     bundle: true, platform: 'node', format: 'esm', outdir: here + '../dist-test', logLevel: 'silent',
   });
   F = await import(here + '../dist-test/frame.js');
   H = await import(here + '../dist-test/host.js');
   C = await import(here + '../dist-test/channels.js');
+  L = await import(here + '../dist-test/log.js');
 });
 
 test('JSON 틀은 조각나 들어와도 하나로 모은다', () => {
@@ -112,4 +113,29 @@ test('채널 목록 판정', () => {
   assert.equal(C.isInvokeChannel('hierarchy'), false);
   assert.equal(C.isInvokeChannel('__proto__'), false);
   assert.equal(C.isEventChannel('qa:event'), true);
+});
+
+test('Tauri 껍데기는 업데이트 자동 설치를 막는다(4단계 전까지)', () => {
+  const { host } = H.createTauriHost(fakeOut().out, { DROIDLENS_PACKAGED: '1' });
+  assert.match(host.selfUpdateBlocked(), /Tauri 시험 빌드에서는 자동 설치를 하지 않습니다/);
+});
+
+test('sidecar 로그는 상한을 넘으면 .1 로 밀고, 디버그 줄은 debug 일 때만 파일에 남긴다', async () => {
+  const { mkdtempSync, readFileSync, existsSync, rmSync } = await import('node:fs');
+  const dir = mkdtempSync(here + '../dist-test/log-');
+  try {
+    const quiet = L.createLog({ dir, debug: false, max: 200, stderr: () => {} });
+    quiet.debug('디버그 줄');
+    assert.equal(existsSync(quiet.file), false, 'debug 가 아니면 디버그 줄은 파일에 안 남김');
+    quiet.log('경고', 1);
+    assert.match(readFileSync(quiet.file, 'utf8'), /경고 1/);
+    for (let i = 0; i < 10; i++) quiet.log('x'.repeat(40));
+    assert.ok(existsSync(quiet.file + '.1'), '상한을 넘으면 .1 로 민다');
+    assert.ok(readFileSync(quiet.file).length <= 200, '지금 파일은 상한 아래');
+    const loud = L.createLog({ dir, debug: true, max: 10_000, stderr: () => {} });
+    loud.debug('디버그 켜짐');
+    assert.match(readFileSync(loud.file, 'utf8'), /디버그 켜짐/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

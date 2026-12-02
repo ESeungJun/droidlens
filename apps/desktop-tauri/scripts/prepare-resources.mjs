@@ -63,4 +63,11 @@ if (process.platform === 'darwin') {
     process.exit(1);
   }
 }
+// 묶은 앱은 sidecar 를 --disable-sigusr1 로 띄운다(sidecar.rs). 이 옵션을 모르는 node(22.14 미만)는 뜨지 않으므로 미리 거른다
+try {
+  execFileSync(join(bin, 'node'), ['--disable-sigusr1', '-e', ''], { stdio: 'ignore' });
+} catch {
+  console.error(`이 node 는 --disable-sigusr1 을 모릅니다. Node 22.14 이상을 DROIDLENS_NODE_BIN 으로 주세요: ${node}`);
+  process.exit(1);
+}
 console.log(`자원을 모았어요: ${res}, node: ${node}`);

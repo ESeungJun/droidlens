@@ -18,6 +18,7 @@ export type Handler = (...args: unknown[]) => Promise<unknown>;
 
 /** 메인 창 이름. Rust 껍데기가 만드는 창 label 과 같아야 한다 */
 export const MAIN_WINDOW = 'main';
+export const TAURI_NO_INSTALL = 'Tauri 시험 빌드에서는 자동 설치를 하지 않습니다. 릴리스 페이지에서 받아 설치해 주세요';
 /** Host 요청 응답을 기다리는 상한. 대화상자는 사람이 고르는 시간이 있어 길게 둔다 */
 const HOST_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -100,6 +101,8 @@ export function createTauriHost(out: Outbox, env: NodeJS.ProcessEnv = process.en
     version: () => env.DROIDLENS_VERSION || '0.0.0',
     isPackaged: () => env.DROIDLENS_PACKAGED === '1',
     resourcesRoot: () => env.DROIDLENS_RESOURCES || process.cwd(),
+    // Tauri 껍데기는 설치 스크립트(앱 교체·재실행)를 4단계에서 맞춘다. 그 전에는 받기만 막는다
+    selfUpdateBlocked: () => TAURI_NO_INSTALL,
     quit: () => out.json({ t: 'quit' }),
   };
 

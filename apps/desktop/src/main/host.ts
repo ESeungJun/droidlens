@@ -48,6 +48,8 @@ export interface Host {
   isPackaged(): boolean;
   /** 번들 자원 폴더. 개발 실행이면 저장소 루트 */
   resourcesRoot(): string;
+  /** 이 껍데기가 업데이트 자동 설치를 막는 이유. 막지 않으면 undefined (Tauri 시험 빌드는 4단계 전까지 막는다, #190) */
+  selfUpdateBlocked(): string | undefined;
   quit(): void;
 }
 

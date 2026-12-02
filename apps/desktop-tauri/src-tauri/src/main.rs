@@ -26,43 +26,15 @@ async fn dl_invoke(webview: tauri::Webview, sc: tauri::State<'_, Arc<Sidecar>>, 
     if webview.label() != MAIN_WINDOW {
         return Err("허용되지 않은 창에서 온 호출입니다".into());
     }
-    Ok(match sc.call(channel, args, MAIN_WINDOW).await? {
+    // 창 label 은 상수가 아니라 실제로 보낸 창의 것을 넘긴다(sidecar 가 한 번 더 거른다)
+    Ok(match sc.call(channel, args, webview.label()).await? {
         Reply::Json(v) => Response::new(InvokeResponseBody::Json(v.to_string())),
         Reply::Bin(b) => Response::new(InvokeResponseBody::Raw(b)),
     })
 }
 
-/// 화면이 기대하는 window.dl 모양(Electron preload 와 같음). 메인 창에만 넣는다
-const INIT: &str = r#"
-(() => {
-  const T = window.__TAURI__;
-  const listeners = new Map();
-  let hooked = false;
-  const hook = () => {
-    if (hooked) return;
-    hooked = true;
-    T.event.listen('dl-ev', (e) => {
-      const { ev, payload } = e.payload || {};
-      for (const fn of listeners.get(ev) || []) fn(payload);
-    });
-  };
-  Object.defineProperty(window, 'dl', {
-    value: Object.freeze({
-      // 바이트 응답(ArrayBuffer)은 Electron 과 같게 { ok: true, data: Uint8Array } 로 바꾼다
-      invoke: (channel, ...args) =>
-        T.core.invoke('dl_invoke', { channel, args })
-          .then((r) => (r instanceof ArrayBuffer ? { ok: true, data: new Uint8Array(r) } : r))
-          .catch((e) => ({ ok: false, error: String(e) })),
-      on: (channel, fn) => {
-        hook();
-        if (!listeners.has(channel)) listeners.set(channel, new Set());
-        listeners.get(channel).add(fn);
-        return () => listeners.get(channel)?.delete(fn);
-      },
-    }),
-  });
-})();
-"#;
+/// 화면이 기대하는 window.dl 모양(Electron preload 와 같음). 메인 창에만 넣는다. 시험: test/init.test.mjs
+const INIT: &str = include_str!("init.js");
 
 /// 메인 창 안에서 갈 수 있는 주소: 앱 자산(tauri://localhost, Windows 는 http(s)://tauri.localhost)만
 fn is_app_url(u: &Url) -> bool {
@@ -100,13 +72,13 @@ fn main() {
                 .on_navigation(is_app_url)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
-            let mut ready = sc.subscribe_ready();
+            let mut state = sc.subscribe_state();
             if let Err(e) = sc.start() {
                 eprintln!("[sidecar] {e}");
                 handle.dialog().message(format!("기능을 처리하는 sidecar 를 띄우지 못했어요.\n{e}")).kind(MessageDialogKind::Error).title("DroidLens").show(|_| {});
             }
             tauri::async_runtime::spawn(async move {
-                let _ = tokio::time::timeout(Duration::from_secs(10), ready.wait_for(|r| *r)).await;
+                let _ = tokio::time::timeout(Duration::from_secs(10), state.wait_for(|s| *s != sidecar::State::Starting)).await;
                 let _ = win.show();
                 let _ = win.set_focus();
             });
