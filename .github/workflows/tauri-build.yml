@@ -1,0 +1,88 @@
+name: Tauri build
+# Tauri 앱 묶기 (#190 4단계): mac arm64·x64, Windows x64·arm64. Linux 는 만들지 않는다(2026-12-01 사용자).
+# 지금은 PR·손 실행으로 묶이는지만 확인하고 파일을 작업 산출물로 남긴다(서명·공증·릴리스 올리기 없음).
+# 릴리스(release.yml)는 마지막 Electron 안내판 버전(5단계)까지 Electron 으로 내고, 6단계에서 이 워크플로를 불러 바꾼다(workflow_call).
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop-tauri/**'
+      - 'apps/desktop/src/**'
+      - 'scripts/fetch-node.mjs'
+      - '.github/workflows/tauri-build.yml'
+  workflow_dispatch:
+  workflow_call:
+
+# PR 코드가 도는 작업이라 저장소는 읽기만 한다. 서명 Secrets 는 넘기지 않는다
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, triple: aarch64-apple-darwin, node: darwin-arm64, bundles: 'app,dmg', smoke: true }
+          - { os: macos-latest, triple: x86_64-apple-darwin, node: darwin-x64, bundles: 'app,dmg', smoke: false }
+          - { os: windows-latest, triple: x86_64-pc-windows-msvc, node: win-x64, bundles: nsis, smoke: true }
+          - { os: windows-latest, triple: aarch64-pc-windows-msvc, node: win-arm64, bundles: nsis, smoke: false }
+    name: bundle (${{ matrix.triple }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: rustup target add ${{ matrix.triple }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-tauri/src-tauri
+          key: ${{ matrix.triple }}
+      # 의존성 설치 스크립트는 돌리지 않는다(Electron 바이너리 받기 등이 필요 없다)
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm build
+      - run: pnpm --filter @droidlens/desktop build
+      - run: node scripts/fetch-scrcpy.mjs
+      # 묶을 공식 Node 를 받아 고정한 SHA256 과 대조한다
+      - run: node scripts/fetch-node.mjs ${{ matrix.node }}
+      - run: pnpm --filter @droidlens/desktop-tauri build:sidecar
+      - run: node apps/desktop-tauri/scripts/prepare-resources.mjs --target ${{ matrix.node }}
+      - name: tauri build
+        working-directory: apps/desktop-tauri/src-tauri
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2.12.4 build --ci --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }}
+      - name: 릴리스 이름으로 모으기
+        shell: bash
+        run: node apps/desktop-tauri/scripts/collect.mjs ${{ matrix.triple }} && ls -la apps/desktop-tauri/release
+      - name: 번들 안 node 칩 확인 (mac)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app="apps/desktop-tauri/src-tauri/target/${{ matrix.triple }}/release/bundle/macos/DroidLens.app"
+          want=$([ "${{ matrix.triple }}" = aarch64-apple-darwin ] && echo arm64 || echo x86_64)
+          for f in "$app/Contents/MacOS/droidlens-tauri" "$app/Contents/Resources/node"; do
+            file "$f"; file "$f" | grep -q "$want" || { echo "::error::$f 가 $want 가 아닙니다"; exit 1; }
+          done
+          test -s "$app/Contents/Resources/sidecar.mjs" && test -s "$app/Contents/Resources/mcp/droidlens-mcp.mjs" && test -s "$app/Contents/Resources/scrcpy/scrcpy-server"
+      # 이 러너에서 실행할 수 있는 대상만: 묶는 node 로 sidecar 가 ready 까지 뜨는지
+      - name: sidecar 확인 (mac)
+        if: matrix.smoke && runner.os == 'macOS'
+        shell: bash
+        run: |
+          r="apps/desktop-tauri/src-tauri/target/${{ matrix.triple }}/release/bundle/macos/DroidLens.app/Contents/Resources"
+          node apps/desktop-tauri/scripts/smoke-sidecar.mjs "$r/node" "$r/sidecar.mjs" "$RUNNER_TEMP/droidlens-home"
+      - name: sidecar 확인 (Windows)
+        if: matrix.smoke && runner.os == 'Windows'
+        shell: bash
+        run: node apps/desktop-tauri/scripts/smoke-sidecar.mjs apps/desktop-tauri/dist-bin/node.exe apps/desktop-tauri/dist-sidecar/sidecar.mjs "$RUNNER_TEMP/droidlens-home"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tauri-${{ matrix.triple }}
+          path: apps/desktop-tauri/release/*
+          if-no-files-found: error
+          retention-days: 7

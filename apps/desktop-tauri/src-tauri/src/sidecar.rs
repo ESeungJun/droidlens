@@ -55,14 +55,30 @@ impl State {
 
 /// sidecar 에 넘길 환경 변수. 부모 환경을 통째로 넘기지 않고 이 목록과 DROIDLENS_* 만 넘긴다
 /// (NODE_OPTIONS·NODE_PATH 같은 Node 동작을 바꾸는 값이 섞여 들어오지 않게)
+/// 이름은 대문자로 견준다(Windows 환경 변수는 대소문자를 가리지 않아 `Path`·`SystemRoot` 처럼 온다)
 const ENV_KEEP: &[&str] = &[
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ",
     // adb·SDK 찾기(core/adb), Claude 설정 위치(에이전트 탭)
     "ANDROID_HOME", "ANDROID_SDK_ROOT", "ADB_PATH", "JAVA_HOME", "CLAUDE_CONFIG_DIR",
+    // Windows: 없으면 node·adb·claude 가 시스템 폴더·사용자 폴더·실행 확장자를 못 찾는다
+    "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "USERNAME", "USERDOMAIN",
+    "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
+    "COMMONPROGRAMFILES", "COMPUTERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
 ];
 
 fn keep_env(key: &str) -> bool {
-    ENV_KEEP.contains(&key) || key.starts_with("DROIDLENS_")
+    let k = key.to_ascii_uppercase();
+    ENV_KEEP.contains(&k.as_str()) || k.starts_with("DROIDLENS_")
+}
+
+/// sidecar 에 넘기는 DROIDLENS_SELF_UPDATE. 앱 자동 설치(updater.ts)는 self-update 기능으로 만든 빌드에서만 켠다.
+/// Tauri 앱을 실제로 배포하기 전까지는 이 기능을 끈 채로 만든다(#190, 기본 꺼짐)
+fn self_update_env() -> &'static str {
+    if cfg!(feature = "self-update") {
+        "1"
+    } else {
+        "0"
+    }
 }
 
 struct Conn {
@@ -101,19 +117,24 @@ fn layout(app: &AppHandle) -> Result<Layout, String> {
     pick_layout(&res, res.join("sidecar.mjs").is_file(), cfg!(debug_assertions), &PathBuf::from(env!("CARGO_MANIFEST_DIR")))
 }
 
+fn pick_layout(res: &Path, has_script: bool, debug: bool, manifest: &Path) -> Result<Layout, String> {
+    pick_layout_for(res, has_script, debug, manifest, cfg!(windows))
+}
+
 /// 묶은 앱의 자원 폴더(…/X.app/Contents/Resources)인지
 fn in_app_bundle(res: &Path) -> bool {
     res.ends_with("Contents/Resources") && res.parent().and_then(Path::parent).and_then(Path::extension).is_some_and(|e| e == "app")
 }
 
-/// 배치 고르기. 개발 빌드는 자원 폴더에 무엇이 있든 늘 저장소 배치(DROIDLENS_PACKAGED=0)를 쓰고,
-/// 출시 빌드는 .app 안 Resources 에 sidecar.mjs 가 있을 때만 묶은 앱으로 본다
-fn pick_layout(res: &Path, has_script: bool, debug: bool, manifest: &Path) -> Result<Layout, String> {
+/// 배치 고르기. 개발 빌드는 자원 폴더에 무엇이 있든 늘 저장소 배치(DROIDLENS_PACKAGED=0)를 쓴다.
+/// 출시 빌드는 mac 이면 .app 안 Resources 에, Windows 면 설치 폴더(NSIS 가 자원을 두는 곳)에 sidecar.mjs 가 있을 때만 묶은 앱으로 본다
+fn pick_layout_for(res: &Path, has_script: bool, debug: bool, manifest: &Path, windows: bool) -> Result<Layout, String> {
     if debug {
         return Ok(Layout { node: PathBuf::from("node"), script: manifest.join("../dist-sidecar/sidecar.mjs"), resources: manifest.join("../../.."), packaged: false });
     }
-    if has_script && in_app_bundle(res) {
-        return Ok(Layout { node: res.join("node"), script: res.join("sidecar.mjs"), resources: res.to_path_buf(), packaged: true });
+    if has_script && (windows || in_app_bundle(res)) {
+        let node = res.join(if windows { "node.exe" } else { "node" });
+        return Ok(Layout { node, script: res.join("sidecar.mjs"), resources: res.to_path_buf(), packaged: true });
     }
     Err(format!("묶은 앱의 sidecar.mjs 를 찾지 못했습니다: {}", res.display()))
 }
@@ -190,6 +211,13 @@ impl Sidecar {
         if l.packaged {
             cmd.arg("--disable-sigusr1");
         }
+        // Windows: 창 없는 앱이 node 를 띄우면 콘솔 창이 따라 뜬다. 창을 만들지 않는다
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
         let mut child = cmd
             .arg(&l.script)
             .env_clear()
@@ -198,6 +226,9 @@ impl Sidecar {
             .env("DROIDLENS_VERSION", self.app.package_info().version.to_string())
             .env("DROIDLENS_PACKAGED", if l.packaged { "1" } else { "0" })
             .env("DROIDLENS_SHELL", "tauri")
+            // 업데이트 설치가 끝나기를 기다릴 앱 프로세스(host-tauri.ts appPid). 아래 두 값은 부모 환경의 같은 이름을 덮어쓴다
+            .env("DROIDLENS_SHELL_PID", std::process::id().to_string())
+            .env("DROIDLENS_SELF_UPDATE", self_update_env())
             .env("DROIDLENS_USERDATA", data)
             .env("DROIDLENS_DOWNLOADS", downloads)
             .stdin(Stdio::piped())
@@ -435,6 +466,34 @@ mod tests {
         assert!(pick_layout(res, false, false, Path::new(MANIFEST)).is_err());
         assert!(pick_layout(Path::new("/repo/target/release"), true, false, Path::new(MANIFEST)).is_err());
         assert!(pick_layout(Path::new("/tmp/Contents/Resources"), true, false, Path::new(MANIFEST)).is_err());
+    }
+
+    #[test]
+    fn windows_출시_빌드는_설치_폴더의_node_exe_와_sidecar_를_쓴다() {
+        // Tauri NSIS 는 자원을 설치 폴더(…\AppData\Local\DroidLens)에 둔다
+        let res = Path::new("C:/Users/u/AppData/Local/DroidLens");
+        let l = pick_layout_for(res, true, false, Path::new(MANIFEST), true).unwrap();
+        assert!(l.packaged);
+        assert_eq!(l.node, res.join("node.exe"));
+        assert_eq!(l.script, res.join("sidecar.mjs"));
+        assert!(pick_layout_for(res, false, false, Path::new(MANIFEST), true).is_err());
+        // mac 규칙(.app 안 Resources)은 그대로
+        assert!(pick_layout_for(res, true, false, Path::new(MANIFEST), false).is_err());
+    }
+
+    #[test]
+    fn windows_환경_변수는_대소문자를_가리지_않고_시스템_변수도_넘긴다() {
+        for k in ["Path", "SystemRoot", "windir", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PATHEXT", "ComSpec", "TEMP", "TMP"] {
+            assert!(keep_env(k), "{k} 는 넘긴다");
+        }
+        for k in ["node_options", "Node_Path"] {
+            assert!(!keep_env(k), "{k} 는 넘기지 않는다");
+        }
+    }
+
+    #[test]
+    fn 자동_설치는_self_update_기능을_켠_빌드에서만_켠다() {
+        assert_eq!(self_update_env(), if cfg!(feature = "self-update") { "1" } else { "0" });
     }
 
     #[test]

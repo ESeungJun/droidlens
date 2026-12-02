@@ -73,13 +73,15 @@ fn main() {
             // 개발용: DROIDLENS_OPEN="tab=network&pkg=com.example" 로 시작 탭 지정(Electron 과 같음)
             let hash = std::env::var("DROIDLENS_OPEN").unwrap_or_default();
             // sidecar 가 ready 를 보내기 전에는 창을 숨겨 둔다(저장된 테마가 적용되기 전 화면이 비치지 않게)
-            let win = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App(format!("index.html#{hash}").into()))
+            let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App(format!("index.html#{hash}").into()))
                 .title("DroidLens")
                 .inner_size(1480.0, 940.0)
                 .min_inner_size(1100.0, 700.0)
-                .visible(false)
-                .title_bar_style(tauri::TitleBarStyle::Overlay)
-                .hidden_title(true)
+                .visible(false);
+            // 제목 표시줄을 화면 위에 겹치는 것은 mac 만 된다(Windows 는 기본 제목 표시줄)
+            #[cfg(target_os = "macos")]
+            let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+            let win = builder
                 .initialization_script(INIT)
                 .on_navigation(is_app_url)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
