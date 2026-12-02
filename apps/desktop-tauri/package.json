@@ -1,6 +1,6 @@
 {
   "name": "@droidlens/desktop-tauri",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "private": true,
   "description": "DroidLens desktop (Tauri 껍데기, #190)",
   "type": "module",

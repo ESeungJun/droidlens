@@ -34,7 +34,7 @@ Meta의 [Flipper](https://github.com/facebook/flipper)(2025년 아카이브)를 
 
 ## 설치
 
-**macOS · Linux — 터미널 한 줄** (최신 버전으로 설치·업데이트, macOS 에서는 보안 경고 없이 바로 열립니다):
+**macOS — 터미널 한 줄** (최신 버전으로 설치·업데이트, macOS 에서는 보안 경고 없이 바로 열립니다):
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ESeungJun/droidlens/master/scripts/install.sh | bash
 ```
@@ -47,7 +47,6 @@ curl -fsSL https://raw.githubusercontent.com/ESeungJun/droidlens/master/scripts/
 | macOS (Intel) | `DroidLens-x.y.z-mac-x64.dmg` |
 | Windows (x64) | `DroidLens-x.y.z-win-x64.exe` |
 | Windows (ARM) | `DroidLens-x.y.z-win-arm64.exe` |
-| Linux | `DroidLens-x.y.z-linux-x86_64.AppImage` |
 
 **macOS 첫 실행 (.dmg 로 받은 경우)**: Apple 서명·공증을 받은 앱이라 응용 프로그램 폴더로 옮긴 뒤 바로 열면 됩니다. (0.8.3 이하는 공증 전 버전이라 **시스템 설정 → 개인정보 보호 및 보안**의 **그래도 열기**나 `xattr -dr com.apple.quarantine /Applications/DroidLens.app` 이 필요합니다.)
 **Windows 첫 실행**: SmartScreen 경고가 뜨면 "추가 정보 → 실행"을 누르세요.
@@ -95,8 +94,8 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts — 버전은 DroidLens 앱과 같은 릴리스 태그를 쓴다 (네트워크 목은 v0.10.0 부터)
 dependencies {
-    debugImplementation("com.github.ESeungJun.droidlens:sdk:v0.16.1")
-    releaseImplementation("com.github.ESeungJun.droidlens:sdk-noop:v0.16.1")
+    debugImplementation("com.github.ESeungJun.droidlens:sdk:v0.17.0")
+    releaseImplementation("com.github.ESeungJun.droidlens:sdk-noop:v0.17.0")
 }
 
 // 네트워크 인스펙터 (OkHttp를 쓰는 경우)
@@ -302,7 +301,7 @@ examples/         CI 워크플로, YAML 스크립트, 샘플 앱 QA 기획서·T
 
 `pnpm install` 하면 프리픽스 없는 커밋을 막는 `commit-msg` 훅(`.githooks/`)이 설치되고, CI가 push된 커밋과 PR 제목을 검사합니다.
 
-`v*` 태그를 푸시하면 GitHub Actions가 macOS(arm64/x64)·Windows(x64/arm64)·Linux 설치 파일을 빌드해 Releases에 올립니다. 로드맵은 [docs/ROADMAP.md](docs/ROADMAP.md).
+`v*` 태그를 푸시하면 GitHub Actions가 macOS(arm64/x64)·Windows(x64/arm64) 설치 파일을 빌드해 Releases에 올립니다. 로드맵은 [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## 라이선스
 

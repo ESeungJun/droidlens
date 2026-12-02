@@ -1,6 +1,6 @@
 [package]
 name = "droidlens-tauri"
-version = "0.16.1"
+version = "0.17.0"
 edition = "2021"
 publish = false
 description = "DroidLens 데스크톱 Tauri 껍데기 (#190)"
