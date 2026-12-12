@@ -98,6 +98,8 @@ jobs:
         with:
           name: desktop-${{ matrix.os }}
           if-no-files-found: error
+          # 같은 실행의 release 작업이 GitHub 릴리스에 올릴 때만 써요. 오래 두면 Actions 저장 공간 비용이 나가요(#199).
+          retention-days: 1
           path: |
             apps/desktop/release/*-mac-*.dmg
             apps/desktop/release/*-mac-*.zip
