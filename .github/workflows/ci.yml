@@ -75,12 +75,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # check-drift 가 문서·규칙표를 마지막으로 고친 커밋부터 셈해서 전체 이력이 필요하다
+          fetch-depth: 0
       - run: bash scripts/harness/check-rules.sh
       - run: bash scripts/harness/check-layers.sh
       - run: bash scripts/harness/check-host.sh
       - run: bash scripts/harness/check-tokens.sh
       - run: bash scripts/harness/check-map.sh
       - run: bash scripts/harness/check-version.sh
+      # 경고만(실패시키지 않음): 문서가 전환을 따라오는지·실수 기록이 멈췄는지(keel #108·#110)
+      - run: bash scripts/harness/check-drift.sh
       # 기기 확인 스크립트는 CI 에서 돌리지 못해 문법만 본다(scripts/verify, #91)
       - run: for f in scripts/verify/*.sh; do bash -n "$f" || exit 1; done
       - run: for t in scripts/harness/tests/*.test.sh; do bash "$t" || exit 1; done
