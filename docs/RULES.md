@@ -15,13 +15,13 @@
 
 | 번호 | 규칙 | 출처 | 장치 | 시험 | 메모 |
 |---|---|---|---|---|---|
-| 1 | main 의 파일 IPC 는 DroidLens 데이터 폴더 안 경로만 연다 | 설계서 S4 | 글 | | `apps/desktop/src/main/ipc/files.ts` 의 `insideHome` 을 거친다. 시험이 생기면 장치로 옮긴다 |
+| 1 | main 의 파일 IPC 는 DroidLens 데이터 폴더 안 경로만 연다 | 설계서 S4 | `apps/desktop/src/main/ipc/files.ts` | `apps/desktop-tauri/test/files-guard.test.mjs` | `insideHome`. 홈 밖·`..`·이름 앞부분만 같은 옆 폴더·밖을 가리키는 심볼릭 링크를 거부하는지 본다(#201). apps/desktop 에 시험 도구가 없어 Tauri 시험(sidecar 가 같은 처리기를 묶음)으로 돈다 |
 | 2 | 색은 디자인 토큰으로만 쓴다(하드코딩 금지) | design-system 4절 | `scripts/harness/check-tokens.sh` | `scripts/harness/tests/check-tokens.test.sh` | 토큰 원본·기준선은 `scripts/harness/tokens.allow`. 토큰 원본: 데스크톱 `tokens.css`, 리포트 `report-tokens.ts`(기준선은 #94 에서 없앰) |
 | 3 | 기능 지도의 코드·확인 스크립트·시나리오가 실제로 있다 | qa-check | `scripts/harness/check-map.sh` | `scripts/harness/tests/check-map.test.sh` | 지도는 `docs/기능지도.md`, 확인 스크립트는 `scripts/verify/`(지도에 없는 `F<번호>-…` 스크립트도 실패), 시나리오는 `docs/시나리오.md` |
 | 4 | core 는 데스크톱·MCP 를 import 하지 않는다 | 설계서 S1 | `scripts/harness/check-layers.sh` | `scripts/harness/tests/check-layers.test.sh` | |
 | 5 | 렌더러는 Node·electron 모듈을 직접 쓰지 않는다(main 과는 `window.dl` 로만) | 설계서 S2 | `scripts/harness/check-layers.sh` | `scripts/harness/tests/check-layers.test.sh` | |
 | 6 | 데스크톱·MCP 는 adb 를 직접 띄우지 않는다 | 설계서 S3 | `scripts/harness/check-layers.sh` | `scripts/harness/tests/check-layers.test.sh` || `'adb'` 를 글자 그대로 넘긴 호출만 잡는다(변수로 넘기면 리뷰에서 본다) |
-| 7 | MCP 스크립트 도구는 scripts 폴더(실행이면 프로젝트 폴더) 안만 읽고 쓴다 | 설계서 S5 | 글 | | `packages/mcp/src/tools/scenario.ts` 의 `guardPath`. 밖 경로·심볼릭 링크 시험이 없다 |
+| 7 | MCP 스크립트 도구는 scripts 폴더(실행이면 프로젝트 폴더) 안만 읽고 쓴다 | 설계서 S5 | `packages/mcp/src/tools/scenario.ts` | `packages/mcp/test/script-guard.test.mjs` | `guardPath`·`suitePath`. 밖 절대 경로·`..`·밖을 가리키는 파일·폴더 링크·대상이 없는 링크·suite 폴더 안 링크를 거부하는지 본다(#201) |
 | 8 | 확인 필수 버튼은 사람이 켠 허용 없이 누르지 않는다 | 설계서 S6 | `packages/mcp/src/common.ts` | `packages/mcp/test/qa.test.mjs` | `dangerAllowed`. `tools.test.mjs`·`qa-run.test.mjs` 도 같은 경로를 본다 |
 | 9 | 공유되는 리포트·결과표의 조작 값은 가린다 | 설계서 S7 | `packages/core/src/redact.ts` | `packages/core/test/redact.test.mjs` | |
 | 10 | QA 문서 글은 `<source>` 로 감싼 데이터로만 넘긴다 | 설계서 S8 | `packages/mcp/src/tools/qa.ts` | `packages/mcp/test/qa.test.mjs` | `qa_source_read` |
