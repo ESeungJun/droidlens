@@ -5,6 +5,8 @@
 #   - 번호가 겹치지 않는가
 #   - docs/설계서.md 의 구조 규칙(| S1 | …)이 표의 출처 칸에 다 있는가
 #   - 실수 기록에서 횟수 2 이상인 줄에 표 번호(규칙 번호)나 '보류: 이유' 가 있는가
+#   - (경고만) '보류:' 에 적은 #이슈가 이미 닫혔는가(keel #126). 조회는 gh(앞 20개까지), 없거나 네트워크가 안 되면 조용히 건너뜀.
+#     조회 명령을 바꾸려면 CHECK_RULES_ISSUE_CMD(인자 $1 = 번호, OPEN/CLOSED 출력), 끄려면 CHECK_RULES_ISSUE_CMD= (빈 값)
 # 표 약속: 경로는 백틱으로 감싸고 '/' 나 '.' 을 넣는다. 칸 안에 | 를 쓰려면 \| 로 쓴다.
 # macOS bash 3.2 와 리눅스 bash 5 둘 다에서 돈다("${no}번" 처럼 변수 뒤 한글은 중괄호로 감싼다).
 # 실패하면 무엇이 틀렸는지 + Fix 를 출력하고 1로 끝난다. code-harness 스킬이 깔고 CI 가 돌린다.
@@ -53,9 +55,29 @@ done < "$table"
 
 [ "$rows" = 0 ] && { echo "[check-rules] 규칙이 하나도 없어요. Fix: 설계서의 구조 규칙부터 한 줄 적으세요."; exit 1; }
 
+# 이슈 상태(OPEN/CLOSED). 못 읽으면 빈 값. CI 가 오래 걸리지 않게 앞 20개까지만 묻고, 묻는 창은 띄우지 않고,
+# timeout 명령이 있으면 하나에 10초까지만 기다린다.
+looked=0
+issue_state() {  # $(…) 안에서 불리므로 횟수는 부르는 쪽에서 센다
+  local to=""; command -v timeout >/dev/null 2>&1 && to="timeout 10"
+  if [ -n "${CHECK_RULES_ISSUE_CMD+x}" ]; then
+    [ -n "$CHECK_RULES_ISSUE_CMD" ] || return 0
+    GH_PROMPT_DISABLED=1 $to sh -c "$CHECK_RULES_ISSUE_CMD" _ "$1" 2>/dev/null
+  else
+    command -v gh >/dev/null 2>&1 || return 0
+    GH_PROMPT_DISABLED=1 $to gh issue view "$1" --json state -q .state 2>/dev/null
+  fi
+}
 # 같은 실수가 두 번째면 규칙표로 올렸거나(표 번호) 막을 수 없는 이유(보류: …)가 있어야 한다(#32, mistake-guard 3절).
 while IFS='|' read -r what cnt no; do
   [ -z "$what$cnt$no" ] && continue
+  case "$no" in 보류*)   # 보류 이유가 가리키는 이슈가 닫혔으면 보류가 끝났거나 잊힌 것(실패시키지 않음)
+    for iss in $(printf '%s' "$no" | grep -oE '#[0-9]+' | tr -d '#' | sort -u); do
+      [ "$looked" -lt 20 ] || break
+      looked=$((looked+1))
+      [ "$(issue_state "$iss")" = CLOSED ] && echo "[check-rules] 경고: 실수 기록 '$what' 의 보류가 가리키는 #$iss 이 닫혔어요. Fix: 장치로 옮겼으면 표 번호를 적고, 아직이면 보류 이유를 지금 이슈로 고치세요."
+    done ;;
+  esac
   cnt=$(printf '%s' "$cnt" | grep -oE '^[0-9]+')
   [ -n "$cnt" ] || { echo "[check-rules] 실수 기록 '$what' 의 횟수가 숫자가 아니에요. Fix: 횟수 칸을 숫자(1, 2 …)로 시작하세요."; fail=1; continue; }
   [ "${#cnt}" -gt 3 ] && cnt=999

@@ -137,5 +137,23 @@ check "extglob 문자도 이스케이프(+(x) 가 x 를 덮지 않음)" 'printf 
 reset; put src/a.css '.a { color: #fff; }\n'; base tokens.allow >/dev/null
 check "예외 파일이 없으면 만듦" 'grep -q "^src/a.css  # 기준선" "$work/tokens.allow"'
 
+# 기준선 상한(keel #125): `n곳` 이 적힌 줄은 그 수를 넘으면 실패. 상한 없는 옛 줄은 파일째 예외
+reset; put src/app.css '.a { color: #111; }\n.b { color: #222; }\n'
+put tokens.allow 'src/app.css  # 기준선 2026-12-16, 2곳\n'
+check "상한과 같으면 통과" '(cd "$work" && bash "$ct" tokens.allow >/dev/null)'
+put src/app.css '.a { color: #111; }\n.b { color: #222; }\n.c { color: #333; }\n'
+out=$(cd "$work" && bash "$ct" tokens.allow 2>&1)
+check "기준선 파일에 색을 더하면 실패" '! (cd "$work" && bash "$ct" tokens.allow >/dev/null)'
+check "넘은 수와 위치를 알려 줌" 'printf "%s" "$out" | grep -q "3곳.*상한 2곳" && printf "%s" "$out" | grep -q "src/app.css:3:"'
+put src/app.css '.a { color: #111; }\n'
+out=$(cd "$work" && bash "$ct" tokens.allow 2>&1); code=$?
+check "줄었으면 통과하고 상한을 줄이라고 알림" '[ "$code" = 0 ] && printf "%s" "$out" | grep -q "상한을 1곳으로 줄이세요"'
+put tokens.allow 'src/app.css  # 토큰 원본\n'; put src/app.css '.a{color:#1}\n.b{color:#2}\n.c{color:#3}\n.d{color:#444}\n'
+check "상한 없는 옛 줄은 파일째 예외(하위 호환)" '(cd "$work" && bash "$ct" tokens.allow >/dev/null)'
+reset; put tokens.allow 'src/legacy/*  # 기준선, 이슈 #12, 2곳\n'; put src/legacy/a.css '.a{color:#111}\n'; put src/legacy/b.css '.b{color:#222}\n.c{color:#333}\n'
+check "글롭 줄의 상한은 맞는 파일을 합쳐 셈" '! (cd "$work" && bash "$ct" tokens.allow >/dev/null)'
+put tokens.allow 'src/legacy/*  # 기준선, 이슈 #12\n'
+check "이슈 번호만 있는 줄은 상한 아님" '(cd "$work" && bash "$ct" tokens.allow >/dev/null)'
+
 echo "check-tokens 시험: 통과 $pass, 실패 $fail"
 [ "$fail" = 0 ]
