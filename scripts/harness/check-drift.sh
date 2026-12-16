@@ -7,7 +7,7 @@
 # 왜: 2026-12-14 세 저장소 점검에서 큰 전환(앱 껍데기 교체, 1.x→2.0 재작성, CI 이전) 뒤 문서가 밀리고, 실수 기록이 0줄인 채 멈춘 것을
 #     check-rules·check-map 이 못 잡았다(둘은 파일이 있는지만 본다).
 # 경고만 한다(종료 0). --strict 면 경고가 있을 때 1. git 저장소가 아니면 아무것도 안 한다.
-# 무시할 폴더: scripts/harness/drift.ignore 에 한 줄에 하나(glob, 예: examples/*). macOS bash 3.2 에서도 돈다.
+# 점(.)으로 시작하는 폴더는 늘 건너뛴다. 무시할 폴더: scripts/harness/drift.ignore 에 한 줄에 하나(glob, 예: examples/*). macOS bash 3.2 에서도 돈다.
 strict=0; [ "${1:-}" = "--strict" ] && strict=1
 set -f   # git 출력(PR 이 넣은 이름·커밋 제목)을 for 로 돌릴 때 glob 으로 펼치지 않는다(2026-12-14 보안 리뷰)
 IFS=$'\n'   # 공백 든 폴더 이름도 한 덩어리로
@@ -20,7 +20,8 @@ ignore_file="scripts/harness/drift.ignore"
 warn=0
 say() { echo "[check-drift] $*"; warn=1; }
 ignored() {
-  case "$1" in docs|docs/*|.work|.work/*|.github|.github/*|node_modules|*/node_modules|*/tests|*/test|*/__pycache__) return 0 ;; esac
+  # 점(.)으로 시작하는 폴더(.claude·.github·.work 등 설정·작업 자리)는 구조 전환이 아니다(keel #122)
+  case "$1" in .*|*/.*|docs|docs/*|node_modules|*/node_modules|*/tests|*/test|*/__pycache__) return 0 ;; esac
   [ -f "$ignore_file" ] || return 1
   local g
   while IFS= read -r g || [ -n "$g" ]; do
@@ -45,7 +46,7 @@ for d in $(printf '%s\n' $docs | tr ' ' '\n'); do
     new="${new:+$new|}$p"
   done
   new="${new# }"
-  [ -n "$new" ] && say "$d 를 마지막으로 고친 뒤($when) 새 폴더가 생겼어요: $(printf '%s' "$new" | tr '|' '\n' | head -5 | tr '\n' ' ')Fix: 그 폴더가 구조·기능·도구를 바꿨으면 문서에 반영하세요. 관계없으면 $ignore_file 에 적으세요."
+  [ -n "$new" ] && say "$d 를 마지막으로 고친 뒤($when) 새 폴더가 생겼어요: $(printf '%s' "$new" | tr '|' '\n' | head -5 | paste -sd' ' -). Fix: 그 폴더가 구조·기능·도구를 바꿨으면 문서에 반영하세요. 관계없으면 $ignore_file 에 적으세요."
 done
 
 # 2·3. 규칙표·하네스 이후 fix 커밋

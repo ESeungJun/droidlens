@@ -83,6 +83,8 @@ jobs:
       - run: bash scripts/harness/check-tokens.sh
       - run: bash scripts/harness/check-map.sh
       - run: bash scripts/harness/check-version.sh
+      # 이 워크플로가 하네스 검사·시험을 다 부르는지(CI 를 옮길 때 빠지지 않게, keel #121)
+      - run: bash scripts/harness/check-ci.sh
       # 경고만(실패시키지 않음): 문서가 전환을 따라오는지·실수 기록이 멈췄는지(keel #108·#110)
       - run: bash scripts/harness/check-drift.sh
       # 기기 확인 스크립트는 CI 에서 돌리지 못해 문법만 본다(scripts/verify, #91)

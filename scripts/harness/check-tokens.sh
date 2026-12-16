@@ -6,6 +6,8 @@
 #   안 찾는 것: 주석(// …, /* … */), 토큰을 쓴 hsl(var(--…)), svg 자산, 심볼릭 링크
 #   예외: scripts/harness/tokens.allow 에 한 줄에 경로 하나(글롭 가능). 토큰 파일과 기준선(기존 위반)을 적는다.
 #         형식: `src/styles/tokens.css  # 토큰 원본` / `src/old/*.tsx  # 기준선, 이슈 #12`
+#   상한(keel #125): 이유 칸에 `n곳` 이 있으면(--baseline 이 적는 꼴) 그 줄에 맞는 파일들의 색 수가 n 을 넘을 때 실패하고,
+#         n 보다 적으면 통과하면서 상한을 줄이라고 알린다. `n곳` 이 없는 줄(토큰 원본 등)은 예전처럼 파일째 예외다.
 # git 저장소면 추적 중인 파일만, 아니면 node_modules·dist·build 를 뺀 전체를 본다.
 # 실패하면 위치 + Fix 를 출력하고 1로 끝난다. code-harness 스킬이 깔고 CI 가 돌린다(docs/RULES.md 2번).
 baseline=0; [ "$1" = --baseline ] && { baseline=1; shift; }
@@ -38,14 +40,20 @@ uncomment() {
       print out }' "./$1"
 }
 
-pats=()
+pats=(); caps=(); cnts=(); locs=()
+cap_re='(^|[^0-9])([0-9]+)곳'
 if [ -f "$allow" ]; then
   while IFS= read -r l || [ -n "$l" ]; do
-    l="${l%%#*}"; l="${l%$'\r'}"; l="${l#"${l%%[![:space:]]*}"}"; l="${l%"${l##*[![:space:]]}"}"
-    [ -n "$l" ] && pats+=("$l")
+    l="${l%$'\r'}"; why=""
+    case "$l" in *'#'*) why="${l#*#}" ;; esac
+    l="${l%%#*}"; l="${l#"${l%%[![:space:]]*}"}"; l="${l%"${l##*[![:space:]]}"}"
+    [ -n "$l" ] || continue
+    cap=""; [[ "$why" =~ $cap_re ]] && cap="${BASH_REMATCH[2]}"
+    pats+=("$l"); caps+=("$cap"); cnts+=(0); locs+=("")
   done < "$allow"
 fi
-allowed() { local p; for p in ${pats[@]+"${pats[@]}"}; do [[ "$1" == $p ]] && return 0; done; return 1; }
+# 맞는 줄 번호를 hit 에 둔다
+allowed() { local i; hit=-1; for ((i=0; i<${#pats[@]}; i++)); do [[ "$1" == ${pats[$i]} ]] && { hit=$i; return 0; }; done; return 1; }
 
 if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ]; then   # 다른 저장소의 하위 폴더면 그 저장소 무시 목록을 따르지 않는다
   list() { git ls-files -z --cached --others --exclude-standard; }
@@ -60,7 +68,14 @@ while IFS= read -r -d '' f; do
   [ -L "$f" ] && continue                          # 링크는 저장소 밖을 가리킬 수 있다
   [ -f "$f" ] || continue
   if [[ "$f" =~ \.($style)$ ]]; then pat="$pat_style"; elif [[ "$f" =~ \.($code)$ ]]; then pat="$pat_code"; else continue; fi
-  allowed "$f" && continue   # [[ == ]] 의 * 는 / 도 넘는다(src/*.css 는 하위 폴더까지)
+  if allowed "$f"; then      # [[ == ]] 의 * 는 / 도 넘는다(src/*.css 는 하위 폴더까지)
+    [ "$baseline" = 1 ] && continue
+    [ -n "${caps[$hit]}" ] || continue
+    while IFS= read -r m; do   # 상한이 있는 줄: 세기만 하고, 넘으면 끝에서 위치와 함께 알린다
+      cnts[$hit]=$((cnts[$hit]+1)); locs[$hit]="${locs[$hit]}[check-tokens] $f:${m%%:*}: ${m#*:}"$'\n'
+    done < <(uncomment "$f" | grep -nEo "$pat" 2>/dev/null)
+    continue
+  fi
   files=$((files+1)); n=0
   while IFS= read -r m; do
     [ "$baseline" = 1 ] || echo "[check-tokens] $f:${m%%:*}: ${m#*:}"
@@ -87,7 +102,20 @@ if [ "$baseline" = 1 ]; then
   exit $bad
 fi
 
-if [ "$hits" -gt 0 ]; then
+over=0
+for ((i=0; i<${#pats[@]}; i++)); do
+  c="${caps[$i]}"; [ -n "$c" ] || continue
+  if [ "${cnts[$i]}" -gt "$c" ]; then
+    printf '%s' "${locs[$i]}"
+    echo "[check-tokens] ${pats[$i]}: 하드코딩한 색 ${cnts[$i]}곳 — 기준선 상한 ${c}곳을 넘었어요. Fix: 새로 더한 색을 디자인 토큰으로 바꾸세요(상한을 올리지 마세요)."
+    over=1
+  elif [ "${cnts[$i]}" -lt "$c" ]; then
+    echo "[check-tokens] ${pats[$i]}: 색이 ${cnts[$i]}곳으로 줄었어요. $allow 에서 상한을 ${cnts[$i]}곳으로 줄이세요$([ "${cnts[$i]}" = 0 ] && echo "(0곳이면 줄을 지우세요)")."
+  fi
+done
+
+if [ "$hits" -gt 0 ] || [ "$over" = 1 ]; then
+  [ "$hits" -gt 0 ] || { echo "[check-tokens] 기준선 상한을 넘은 파일이 있어요."; exit 1; }
   echo "[check-tokens] 하드코딩한 색 ${hits}곳. Fix: 디자인 토큰(CSS var(--…)·테마 색)을 쓰세요. 토큰 원본 파일이거나 손대지 않을 기존 코드면 $allow 에 경로와 이유를 적으세요."
   exit 1
 fi

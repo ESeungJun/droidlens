@@ -31,6 +31,7 @@
 | 14 | 채널 목록 `apps/desktop/src/shared/channels.ts` = main 의 `handle`·`send` 채널 | 설계서 S10 | `scripts/harness/check-host.sh` | `scripts/harness/tests/check-host.test.sh` | #190. 처음 돌렸을 때 화면이 안 부르는 처리기 `hierarchy` 를 찾아 지움 |
 | 15 | 앱 버전은 여섯 파일(루트·core·mcp·desktop·desktop-tauri 의 `package.json`, Tauri `Cargo.toml`)에서 같다 | 리뷰 지적 #196 | `scripts/harness/check-version.sh` | `scripts/harness/tests/check-version.test.sh` | #190. 업데이터의 지금 버전·릴리스 파일 이름·Electron 버전이 서로 다른 파일에서 온다 |
 | 16 | 문서가 코드 전환을 따라오고, 실수 기록이 멈추지 않는다(경고) | keel #108·#110 | `scripts/harness/check-drift.sh` | `scripts/harness/tests/check-drift.test.sh` | #203. 경고만(종료 0). 관계없는 폴더는 `scripts/harness/drift.ignore` |
+| 17 | CI 자리가 하네스 검사·시험을 다 부른다 | keel #121 | `scripts/harness/check-ci.sh` | `scripts/harness/tests/check-ci.test.sh` | CI 자리는 `.github/workflows/ci.yml` 의 harness 작업. 검사를 더하거나 CI 를 옮기면 같은 PR 에서 고친다 |
 
 ## 실수 기록
 
