@@ -40,5 +40,34 @@ check "규칙표를 고치면 셈을 새로 시작" '! run | grep -q "fix 커밋
 for i in 1 2 3; do echo "s$i" >> "$work/apps/desktop/main.js"; c "fix(security): 경로 $i"; done
 check "같은 범위 fix 가 3번이면 알림" 'run | grep -q "fix(security) .*3번"'
 
+# keel #154: QA 가 기능을 따라오는지 · 리뷰 기준이 자라는지 · 저장소 스킬로 묶을 후보
+cat > "$work/docs/기능지도.md" <<'MD'
+| ID | 이름 | 어디서 | 코드 | 시나리오 | 확인 스크립트 |
+|---|---|---|---|---|---|
+| F1 | 검색 | 홈 | `apps/desktop/main.js` | SC-01 | 손 |
+| F2 | 설정 | 홈 | `apps/desktop/main.js` | | `apps/desktop/main.js` |
+| F3 | 내보내기 | 홈 | `apps/desktop/main.js` | | 손 |
+```
+| F9 | 예시 | 홈 | `x` | | 손 |
+```
+MD
+echo "# 시나리오" > "$work/docs/시나리오.md"; c "docs: 지도·시나리오"
+out=$(run)
+check "시나리오·확인 스크립트가 모두 없는 기능만 알림(코드 블록 예시는 뺌)" 'printf "%s" "$out" | grep -q "없는 기능이 있어요: F3\." && ! printf "%s" "$out" | grep -q "F9"'
+for i in 1 2 3 4 5; do echo "f$i" >> "$work/apps/desktop/main.js"; c "feat: 기능 $i"; done
+check "시나리오 뒤 feat 5개면 알림" 'run | grep -q "시나리오.md 를 마지막으로 고친 뒤.*feat 커밋이 5개"'
+echo "## SC-02" >> "$work/docs/시나리오.md"; c "docs: 시나리오 더함"
+check "시나리오를 고치면 feat 셈을 새로 시작" '! run | grep -q "feat 커밋이"'
+
+echo "# 리뷰 기준" > "$work/docs/리뷰기준.md"; c "docs: 리뷰 기준"
+for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "r$i" >> "$work/apps/desktop/main.js"; c "fix(ui): 버그 $i"; done
+check "리뷰 기준 뒤 fix 가 10개 넘으면 알림" 'run | grep -q "리뷰기준.md 를 마지막으로 고친 뒤.*fix 커밋이 11개"'
+
+long=$(printf '화면을 띄우고 창을 찾아 캡처하는 순서%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)
+printf '| 상황 | 쓸 것 |\n|---|---|\n| 화면 확인 | %s |\n| 리뷰 | 기본 |\n' "$long" > "$work/docs/도구.md"; c "docs: 도구"
+check "도구.md 의 긴 칸은 스킬 후보로 알림" 'run | grep -q "칸이 긴 상황이 있어요: 화면 확인\."'
+printf '| 상황 | 쓸 것 |\n|---|---|\n| 화면 확인 | `.claude/skills/verify` %s |\n' "$long" > "$work/docs/도구.md"; c "docs: 스킬로 묶음"
+check "저장소 스킬을 가리키면 알리지 않음" '! run | grep -q "칸이 긴 상황"'
+
 echo "check-drift 시험: 통과 $pass, 실패 $fail"
 [ "$fail" = 0 ]
