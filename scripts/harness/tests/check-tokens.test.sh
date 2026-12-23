@@ -155,5 +155,62 @@ check "글롭 줄의 상한은 맞는 파일을 합쳐 셈" '! (cd "$work" && ba
 put tokens.allow 'src/legacy/*  # 기준선, 이슈 #12\n'
 check "이슈 번호만 있는 줄은 상한 아님" '(cd "$work" && bash "$ct" tokens.allow >/dev/null)'
 
+# keel #130: HTML 주석과 CSS 사용자 정의 속성 정의(--이름: 값)는 세지 않는다. 쓰는 곳은 그대로 셈
+reset; put index.html '<!-- pulse 관제(#333) 참고 -->\n<div></div>\n<!--\n  예전 색 #ffffff\n-->\n'
+check "HTML 주석 속 (#333)·여러 줄 주석은 안 셈" 'run >/dev/null'
+reset; put index.html '<!-- 주석 --><p style="color: #abc">x</p>\n'
+out=$(run)
+check "HTML 주석 뒤 같은 줄 색은 셈" 'printf "%s" "$out" | grep -q "index.html:1:"'
+reset; put src/t.css ':root { --bg: #fff; --fg: rgb(1,2,3); }\n.a { background: var(--bg); }\n'
+check ":root 의 --이름 정의(한 줄 여러 개)는 안 셈, var(--bg) 도 안 셈" 'run >/dev/null'
+reset; put src/t.css ':root {\n  --bg: #fff;\n}\n.a { color: #fff; }\n'
+out=$(run)
+check "일반 속성의 color: #fff 는 셈" 'printf "%s" "$out" | grep -q "src/t.css:4:" && ! printf "%s" "$out" | grep -q "src/t.css:2:"'
+reset; put src/t.css '.btn--primary:hover { color: #fff; }\n'
+check "BEM 선택자 --이름: 은 정의로 보지 않음" '! run >/dev/null'
+reset; put src/t.css '.a { --bg: #fff; color: #000; background: var(--bg, #123456); }\n'
+out=$(run)
+check "정의 옆 일반 속성·var() 대체 색은 셈" '[ "$(printf "%s\n" "$out" | grep -c "src/t.css:1:")" = 2 ]'
+reset; put index.html '<!-- 관제(#333) -->\n<style>:root { --bg: #fff; --fg: #000; } .a { color: #111; }</style>\n'
+put tokens.allow 'index.html  # 기준선 2026-12-16, 1곳\n'
+check "상한 줄과 함께: 주석·정의를 빼고 세어 상한 안" '(cd "$work" && bash "$ct" tokens.allow >/dev/null)'
+put tokens.allow 'index.html  # 기준선 2026-12-16, 0곳\n'
+check "상한 줄과 함께: 남은 색이 상한을 넘으면 실패" '! (cd "$work" && bash "$ct" tokens.allow >/dev/null)'
+
+# keel #130 리뷰: 정의 값은 " ' < > 에서도 끊는다(html style 속성), url("…") 안은 괄호·따옴표째 건너뜀
+reset; put index.html '<div style="display:flex; --gap: 4px"><span style="color:#f00">x</span></div>\n'
+out=$(run)
+check "style 속성 안 정의 뒤 다른 요소의 색은 셈" 'printf "%s" "$out" | grep -q "index.html:1:.*#f00"'
+reset; put src/i.css ":root { --icon: url(\"data:image/svg+xml;utf8,<svg fill='#fff'/>\"); }\n.a { color: #000; }\n"
+out=$(run)
+check "정의 안 url(\"…;…#fff…\") 뒷부분은 색으로 안 셈" '! printf "%s" "$out" | grep -q "src/i.css:1:" && printf "%s" "$out" | grep -q "src/i.css:2:"'
+reset; put src/i.css ":root { --icon: url(data:image/svg+xml;utf8,%3Csvg%3E); --bg: #fff; }\n"
+check "따옴표 없는 url(…;…) 정의도 괄호째 건너뜀" 'run >/dev/null'
+# 스타일 파일의 여러 줄 정의는 ; } 까지 이어 지운다(줄 수는 그대로)
+reset; put src/s.css ':root {\n  --shadow:\n    0 1px 2px rgba(0,0,0,.2),\n    0 2px 4px rgba(0,0,0,.1);\n  --x: 1px;\n}\n.a { color: #fff; }\n'
+out=$(run)
+check "여러 줄 정의는 안 세고 줄 번호는 맞음" '! printf "%s" "$out" | grep -Eq "src/s.css:[1-6]:" && printf "%s" "$out" | grep -q "src/s.css:7:"'
+reset; put src/s.scss ':root {\n  --shadow: 0 1px rgba(0,0,0,.2),\n    0 2px rgba(0,0,0,.1)\n}\n.a { color: #fff; }\n'
+out=$(run)
+check "scss: } 에서 끝나는 여러 줄 정의" '! printf "%s" "$out" | grep -Eq "src/s.scss:[1-4]:" && printf "%s" "$out" | grep -q "src/s.scss:5:"'
+reset; put src/s.sass ':root\n  --bg: rgba(0,0,0,.2)\n.a\n  color: #fff\n'
+out=$(run)
+check "sass: ; 없는 정의는 줄 끝에서 끝남(괄호가 닫혔으면)" 'printf "%s" "$out" | grep -q "src/s.sass:4:" && ! printf "%s" "$out" | grep -q "src/s.sass:2:"'
+reset; put index.html '<div style="--x: 1px\n"></div>\n<p style="color: #abc">x</p>\n'
+out=$(run)
+check "html 은 정의를 다음 줄로 잇지 않음" 'printf "%s" "$out" | grep -q "index.html:3:"'
+# 아주 긴 줄(2만 자 넘음)은 정의 제거·// 검사를 건너뛰고 줄째 검사한다(제곱 시간 방지)
+reset; mkdir -p "$work/src"; awk 'BEGIN { printf ":root{"; for (i = 0; i < 100000; i++) printf "--a%d: 1px;", i; print "} .x{color:#123456}" }' > "$work/src/long.css"
+t0=$(date +%s)
+out=$(cd "$work" && perl -e 'setpgrp(0, 0); my $p = fork; if (!$p) { exec @ARGV[1 .. $#ARGV] } $SIG{ALRM} = sub { kill "KILL", -$$ }; alarm $ARGV[0]; waitpid($p, 0); exit($? >> 8)' 20 bash "$ct" 2>&1)
+t1=$(date +%s)
+check "정의 10만 개 한 줄도 몇 초 안에 끝나고 줄째 검사" '[ $((t1 - t0)) -lt 10 ] && printf "%s" "$out" | grep -q "src/long.css:1:.*#123456"'
+
+# #178: 주석·정의를 걷어 내는 awk 가 실패하면 "색 없음"으로 통과시키지 않고 검사기가 실패한다
+reset; put src/a.tsx 'const s = { color: "#1a2b3c" };\n'; put src/b.css '.a { color: var(--x); }\n'
+mkdir -p "$work/.fakebin"; printf '#!/bin/sh\nexit 2\n' > "$work/.fakebin/awk"; chmod +x "$work/.fakebin/awk"
+out=$(cd "$work" && PATH="$work/.fakebin:$PATH" bash "$ct" 2>&1); rc=$?
+check "awk 가 실패하면 검사기도 실패하고 파일을 알려 줌" '[ "$rc" != 0 ] && printf "%s" "$out" | grep -q "읽지 못했어요"'
+
 echo "check-tokens 시험: 통과 $pass, 실패 $fail"
 [ "$fail" = 0 ]

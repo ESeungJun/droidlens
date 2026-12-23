@@ -3,7 +3,9 @@
 #   기존 저장소에 처음 붙일 때: bash scripts/harness/check-tokens.sh --baseline [예외 파일]
 #     지금 위반이 있는 파일을 예외 파일 끝에 `경로  # 기준선 날짜, n곳` 으로 더하고 0으로 끝난다(이미 예외인 파일은 건너뜀).
 #   찾는 것: #rgb·#rrggbb·#rrggbbaa, rgb()·rgba()·hsl()·hsla()(숫자 값), Color(0x…) (웹·Android·iOS 코드와 스타일 파일)
-#   안 찾는 것: 주석(// …, /* … */), 토큰을 쓴 hsl(var(--…)), svg 자산, 심볼릭 링크
+#   안 찾는 것: 주석(// …, /* … */, html·xml·vue·svelte 의 <!-- … -->), 토큰을 쓴 hsl(var(--…)), svg 자산, 심볼릭 링크,
+#     스타일 파일(css·scss·sass·less·html·xml·vue·svelte)의 CSS 사용자 정의 속성 정의 `--이름: 값`(토큰을 정의하는 자리, keel #130.
+#     끝나는 자리는 아래 uncomment 주석)
 #   예외: scripts/harness/tokens.allow 에 한 줄에 경로 하나(글롭 가능). 토큰 파일과 기준선(기존 위반)을 적는다.
 #         형식: `src/styles/tokens.css  # 토큰 원본` / `src/old/*.tsx  # 기준선, 이슈 #12`
 #   상한(keel #125): 이유 칸에 `n곳` 이 있으면(--baseline 이 적는 꼴) 그 줄에 맞는 파일들의 색 수가 n 을 넘을 때 실패하고,
@@ -21,16 +23,61 @@ fn='(rgba?|hsla?)\([[:space:]]*[0-9.]|Color\(0x[0-9A-Fa-f]{6,8}'
 pat_style="(^|[^A-Za-z0-9_&])$hex|$fn"
 pat_code="([\"'\`:(,[]|solid|dashed|dotted)[[:space:]]*$hex|$fn"
 # 줄 수는 그대로 두고 주석만 비운다(줄 번호가 맞게).
-#   /* … */ 는 여러 줄에 걸쳐도 지운다. // 는 줄 처음이나 공백 뒤이고 앞의 따옴표 짝이 맞을 때만(문자열 안 " // " 와 http:// 는 남긴다).
+#   /* … */ 는 여러 줄에 걸쳐도 지운다. html·xml·vue·svelte 는 <!-- … --> 도 같은 방식으로 지운다(keel #130).
+#   // 는 줄 처음이나 공백 뒤이고 앞의 따옴표 짝이 맞을 때만(문자열 안 " // " 와 http:// 는 남긴다).
+#   스타일 파일은 CSS 사용자 정의 속성 정의(줄 처음·공백·{·;·따옴표 뒤의 `--이름: 값`)를 지운다.
+#     토큰을 정의하는 자리라 색이 있어도 세지 않는다. var(--x) 처럼 쓰는 곳과 .btn--primary:hover 같은 선택자는 남는다.
+#     값은 ; } 에서 끝나고, 괄호 밖이면 " ' < > 에서도 끝난다(html style="…" 속성 끝). 괄호 안 따옴표 문자열
+#     (url("data:…;…")) 과 괄호 안 ; 는 건너뛴다. } 는 늘 끝.
+#     css·scss·less 는 값이 줄을 넘으면 ; } 까지 다음 줄도 지운다. sass 는 괄호가 안 닫혔을 때만 잇고, html 등은 잇지 않는다.
+#   2만 자 넘는 줄(번들·압축 파일)은 정의 지우기·// 검사를 하지 않고 줄째 검사한다(제곱 시간 방지).
 #   ./ 는 - 로 시작하는 파일 이름 대비.
 uncomment() {
-  awk -v q="'" -v bt='`' '
+  local h=0 d=0 ml=0
+  [[ "$1" =~ \.(html|xml|vue|svelte)$ ]] && h=1
+  [[ "$1" =~ \.($style|vue|svelte)$ ]] && d=1
+  [[ "$1" =~ \.(css|scss|less)$ ]] && ml=1
+  [[ "$1" =~ \.sass$ ]] && ml=2
+  awk -v q="'" -v bt='`' -v h="$h" -v d="$d" -v ml="$ml" -v long=20000 '
     function cnt(s, c,  a) { return s == "" ? 0 : split(s, a, c) - 1 }
+    # 정의 값 훑기: s 의 k 번째 글자부터. 끝나면 ind=0 과 끝 글자 자리를, 줄 끝까지 이어지면 length+1 을 돌려준다
+    function scan(s, k,  n, c) {
+      n = length(s)
+      for (; k <= n; k++) {
+        c = substr(s, k, 1)
+        if (dq != "") { if (c == dq) dq = ""; continue }
+        if (c == "}") { ind = 0; return k }
+        if (dep > 0) {
+          if (c == "(") dep++; else if (c == ")") dep--; else if (c == "\"" || c == q) dq = c
+          continue
+        }
+        if (c == ";" || c == "\"" || c == q || c == "<" || c == ">") { ind = 0; return k }
+        if (c == "(") dep++
+      }
+      return k
+    }
+    BEGIN { defre = "(^|[{;[:space:]\"" q "])--[A-Za-z0-9_-]+[[:space:]]*:" }
     { out = ""; s = $0
       while (s != "") {
-        if (inb) { i = index(s, "*/"); if (!i) break; s = substr(s, i + 2); inb = 0; continue }
-        i = index(s, "/*"); if (!i) { out = out s; break }
-        out = out substr(s, 1, i - 1); s = substr(s, i + 2); inb = 1
+        if (inb) { i = index(s, endc); if (!i) break; s = substr(s, i + length(endc)); inb = 0; continue }
+        i = index(s, "/*"); j = h ? index(s, "<!--") : 0
+        if (!i && !j) { out = out s; break }
+        if (j && (!i || j < i)) { out = out substr(s, 1, j - 1); s = substr(s, j + 4); endc = "-->" }
+        else { out = out substr(s, 1, i - 1); s = substr(s, i + 2); endc = "*/" }
+        inb = 1
+      }
+      if (length($0) > long) { ind = 0; print out; next }
+      if (d) {
+        r = ""; s = out
+        if (ind) { k = scan(s, 1); s = ind ? "" : substr(s, k) }
+        while (s != "" && match(s, defre)) {
+          c1 = substr(s, RSTART, 1)
+          r = r substr(s, 1, RSTART - 1) (c1 == "-" ? "" : c1)
+          ind = 1; dep = 0; dq = ""
+          k = scan(s, RSTART + RLENGTH); s = ind ? "" : substr(s, k)
+        }
+        out = r s
+        if (ind) { dq = ""; if (!ml || (ml == 2 && dep <= 0)) ind = 0 }
       }
       for (k = 1; k < length(out); k++)
         if (substr(out, k, 2) == "//" && (k == 1 || substr(out, k - 1, 1) ~ /[ \t]/)) {
@@ -61,6 +108,9 @@ else
   list() { find . \( -name node_modules -o -name dist -o -name build -o -name .git \) -prune -o -type f -print0; }
 fi
 
+# 걷어 낸 글을 txt 에 받아 종료 코드를 본다. 프로세스 치환에 바로 넘기면 awk 실패가 "색 없음"으로 통과한다(#178)
+read_clean() { txt=$(uncomment "$1") || { echo "[check-tokens] $1 를 읽지 못했어요(주석 걷기 실패). Fix: 이 기기의 awk 로 'bash scripts/harness/check-tokens.sh' 를 다시 돌려 오류를 보세요."; exit 1; }; }
+
 hits=0; files=0; found=""
 while IFS= read -r -d '' f; do
   f="${f#./}"
@@ -71,16 +121,18 @@ while IFS= read -r -d '' f; do
   if allowed "$f"; then      # [[ == ]] 의 * 는 / 도 넘는다(src/*.css 는 하위 폴더까지)
     [ "$baseline" = 1 ] && continue
     [ -n "${caps[$hit]}" ] || continue
+    read_clean "$f"
     while IFS= read -r m; do   # 상한이 있는 줄: 세기만 하고, 넘으면 끝에서 위치와 함께 알린다
       cnts[$hit]=$((cnts[$hit]+1)); locs[$hit]="${locs[$hit]}[check-tokens] $f:${m%%:*}: ${m#*:}"$'\n'
-    done < <(uncomment "$f" | grep -nEo "$pat" 2>/dev/null)
+    done < <(printf '%s\n' "$txt" | grep -nEo "$pat" 2>/dev/null)
     continue
   fi
+  read_clean "$f"
   files=$((files+1)); n=0
   while IFS= read -r m; do
     [ "$baseline" = 1 ] || echo "[check-tokens] $f:${m%%:*}: ${m#*:}"
     n=$((n+1))
-  done < <(uncomment "$f" | grep -nEo "$pat" 2>/dev/null)
+  done < <(printf '%s\n' "$txt" | grep -nEo "$pat" 2>/dev/null)
   [ "$n" -gt 0 ] && { hits=$((hits+n)); found="$found$n"$'\t'"$f"$'\n'; }
 done < <(list)
 
