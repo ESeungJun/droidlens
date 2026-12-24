@@ -106,4 +106,7 @@ if [ -f "$design" ]; then
   done
 fi
 [ "$fail" = 0 ] && echo "[check-rules] 규칙 ${rows}개 확인"
+# 리뷰 기준·리뷰 시험 케이스 형식(keel #189). 같은 CI 단계에서 돌도록 여기서 부른다(check-ci 는 이 호출도 부른 것으로 본다)
+crc="$(dirname "$0")/check-review-criteria.sh"
+if [ -f "$crc" ] && [ ! -L "$crc" ]; then bash "$crc" || fail=1; fi
 exit $fail
