@@ -57,5 +57,11 @@ check "다른 워크플로가 더 있어도 합쳐서 봄" 'run >/dev/null'
 printf 'npm test\n' > "$work/scripts/ci-local.sh"
 check "ci-local.sh 가 있으면 옛 워크플로로 통과시키지 않음" '! run >/dev/null'
 
+# CI 가 부르는 검사 안에서 부르는 검사(check-rules.sh → check-review-criteria.sh)도 부른 것으로 본다(keel #189)
+reset; printf '%s\n' "$full" > "$work/scripts/ci-local.sh"
+printf 'bash "$(dirname "$0")/check-review-criteria.sh"\n' > "$work/scripts/harness/check-rules.sh"; echo : > "$work/scripts/harness/check-review-criteria.sh"
+check "CI 가 부르는 검사 안에서 부르는 검사는 통과" 'run >/dev/null'
+printf '# check-review-criteria.sh 는 주석\n' > "$work/scripts/harness/check-rules.sh"
+check "주석으로만 적힌 호출은 부른 것이 아님" '! run >/dev/null'
 echo "check-ci 시험: 통과 $pass, 실패 $fail"
 [ "$fail" = 0 ]

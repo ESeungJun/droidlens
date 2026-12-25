@@ -23,9 +23,21 @@ fail=0
 # 반복문 글롭(for s in scripts/harness/check-*.sh; do …)으로 부르면 지금·앞으로 생길 검사를 다 부른 것으로 본다
 glob=0
 printf '%s\n' "$body" | grep -Eq "for[[:space:]].*[[:space:]]in[[:space:]].*$harness/check-[*][.]sh" && glob=1
+# CI 가 부르는 다른 하네스 검사가 그 안에서 부르는 검사(check-rules.sh → check-review-criteria.sh 처럼)도 부른 것으로 본다(한 단계만)
+called_inside() {
+  local s="$1" o n
+  n=$(basename "$s")
+  for o in "$harness"/check-*.sh; do
+    [ "$o" = "$s" ] || [ ! -f "$o" ] && continue
+    printf '%s\n' "$body" | grep -qF "$o" || continue
+    sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' "$o" | grep -qF "$n" && return 0
+  done
+  return 1
+}
 for s in "$harness"/check-*.sh; do
   [ "$glob" = 1 ] && break
   [ -f "$s" ] || continue
+  called_inside "$s" && continue
   printf '%s\n' "$body" | grep -qF "$s" \
     || { echo "[check-ci] $where 가 $s 를 부르지 않아요. Fix: CI 에 'bash $s' 단계를 더하세요(CI 를 옮겼으면 옛 자리의 하네스 단계를 다 옮기세요)."; fail=1; }
 done

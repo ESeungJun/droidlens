@@ -1,15 +1,19 @@
 # code-harness 템플릿 기록(keel #122). install.sh 가 써요. 손으로 고치지 마세요. 줄: <템플릿 git 해시> <경로>
-b52fd3e1f26a2feaa5f2d85dd02af6428b0353bc .github/pull_request_template.md
-ab808e42bd02e5cf0d6dbfecc027f8f43aa8dcef scripts/harness/check-ci.sh
-f0b7f41710ee335bdad26e1213ac7ae59d7fa82d scripts/harness/check-drift.sh
-f457b59d96e5cc10ef89082c4c502b92ce159ebf scripts/harness/check-rules.sh
-948fb08cbab61cd02cb6d90ec017d972be30aae4 scripts/harness/check-tokens.sh
+385bedee9439b1bc077838e439291be55bb26a84 .github/pull_request_template.md
+5aff0dafd54141e93aadf1ef53fac79e8032755c docs/리뷰기준.md
+c4f40a2ade15cb930286c0d19146dc2daebfc76e evals/review/README.md
+0b0969c9560ac5c00b5d4328b18fdbee5273fd2c scripts/harness/check-ci.sh
+7bbb9812e6fb1222b8cbbb79bc9c57999a7c477b scripts/harness/check-drift.sh
+3812b9cc648f3aabc03916369a6536a10957761d scripts/harness/check-review-criteria.sh
+3559def74d7afc682a7693ba54823fb886596366 scripts/harness/check-rules.sh
+3e43935f2142f5d540691aa238837afe1ac529ee scripts/harness/check-tokens.sh
 4f8f435136cba02d1bab602dce965aacb7f9a61a scripts/harness/deps.sh
 4da7655483697879c8a0c4a867dcc3cdddb4261e scripts/harness/scenarios.py
 3c1b3b23b8dc3e84e17a69860ea4b5d95a6c9bdc scripts/harness/tests/.gitignore
-8b14711fe7f1cf9d9b87d7e12cef6b4a3fab26fb scripts/harness/tests/check-ci.test.sh
-c0c5a176922e73f4a1e604dc5f1f1ac93922b7f1 scripts/harness/tests/check-drift.test.sh
+17489a48f4a8ff2aac7a4322d0bc0b05dd98a89d scripts/harness/tests/check-ci.test.sh
+e646f747439b13f1bdaf60f97057ad2c2ac2bd06 scripts/harness/tests/check-drift.test.sh
+0fd5c61d1e6dc773e7fe99f8fdca5fd2df5c8f34 scripts/harness/tests/check-review-criteria.test.sh
 58ce9df26cf9d19ab536acc08034ac152502c06b scripts/harness/tests/check-rules.test.sh
-b77e82d6cbda92daa42d5a75e6bbb9968ce8e8ae scripts/harness/tests/check-tokens.test.sh
+f1ee7c98d7db2de3817e7e0f356e5a99d8e30423 scripts/harness/tests/check-tokens.test.sh
 c90adf514996df458a5e0f36d257f58af3e21ee6 scripts/harness/tests/deps.test.sh
 f5af7fc308b562e8b0efa594cb83caa19fd82931 scripts/verify/README.md
